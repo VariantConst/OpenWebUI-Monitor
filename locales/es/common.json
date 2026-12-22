@@ -21,6 +21,32 @@
         "enterValue": "Ingrese Valor"
     },
 
+    "currencies": {
+        "title": "Configuración de Monedas",
+        "description": "El tipo de cambio indica las unidades recibidas por 1 USD. Al cambiar la moneda activa se convierten los saldos, precios y el historial.",
+        "current": "Moneda activa",
+        "code": "Código",
+        "name": "Nombre",
+        "symbol": "Símbolo",
+        "usdRate": "Unidades por 1 USD",
+        "status": "Estado",
+        "active": "Activa",
+        "actions": "Acciones",
+        "activate": "Activar",
+        "editTitle": "Editar {{code}}",
+        "addTitle": "Añadir moneda",
+        "codeRequired": "Introduce un código de moneda",
+        "codeInvalid": "Usa de 3 a 10 letras o números, empezando por una letra",
+        "nameRequired": "Introduce el nombre de la moneda",
+        "symbolRequired": "Introduce el símbolo de la moneda",
+        "rateRequired": "Introduce un tipo de cambio",
+        "loadError": "No se pudieron cargar las monedas",
+        "saveError": "No se pudo guardar la moneda",
+        "activateError": "No se pudo activar la moneda",
+        "updated": "Moneda actualizada",
+        "created": "Moneda creada",
+        "activated": "Cambiada a {{code}}; saldos, precios e historial convertidos."
+    },
     "auth": {
         "accessToken": "Token de Acceso",
         "accessTokenPlaceholder": "Por favor ingrese el token de acceso",
@@ -70,6 +96,9 @@
             "models": {
                 "title": "Modelo",
                 "description": "Gestión de Precios"
+            },
+            "currencies": {
+                "title": "Monedas"
             },
             "users": {
                 "title": "Usuario",

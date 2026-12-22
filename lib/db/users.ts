@@ -18,8 +18,20 @@ export async function ensureUserTableExists() {
 
     if (tableExists.rows[0].exists) {
         await query(`
-      ALTER TABLE users 
-        ALTER COLUMN balance TYPE DECIMAL(16,4);
+      DO $$
+      BEGIN
+        PERFORM pg_advisory_xact_lock(983701, 1);
+        IF EXISTS (
+          SELECT FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND table_name = 'users'
+            AND column_name = 'balance'
+            AND (numeric_precision < 40 OR numeric_scale < 6)
+        ) THEN
+          ALTER TABLE users
+            ALTER COLUMN balance TYPE NUMERIC(40, 6);
+        END IF;
+      END $$;
     `)
 
         const columnExists = await query(`
@@ -56,7 +68,7 @@ export async function ensureUserTableExists() {
         email TEXT NOT NULL,
         name TEXT NOT NULL,
         role TEXT NOT NULL,
-        balance DECIMAL(16,4) NOT NULL,
+        balance NUMERIC(40, 6) NOT NULL,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         deleted BOOLEAN DEFAULT FALSE
       );
@@ -94,17 +106,10 @@ export async function updateUserBalance(
 ): Promise<number> {
     await ensureUserTableExists()
 
-    if (cost > 999999.9999) {
-        throw new Error('Balance exceeds maximum allowed value')
-    }
-
     const result = await query(
         `
     UPDATE users 
-      SET balance = LEAST(
-        CAST($2 AS DECIMAL(16,4)),
-        999999.9999
-      )
+      SET balance = CAST($2 AS NUMERIC(40,6))
       WHERE id = $1
       RETURNING balance`,
         [userId, cost]

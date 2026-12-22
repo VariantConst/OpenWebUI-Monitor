@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server'
 import { getOrCreateUser } from '@/lib/db/users'
-import { query } from '@/lib/db/client'
+import { ensureTablesExist, query } from '@/lib/db/client'
 import { getModelInletCost } from '@/lib/utils/inlet-cost'
 
 export async function POST(req: Request) {
     try {
         const data = await req.json()
+        await ensureTablesExist()
         const user = await getOrCreateUser(data.user)
         const modelId = data.body?.model
 
@@ -22,11 +23,8 @@ export async function POST(req: Request) {
         if (inletCost > 0) {
             const userResult = await query(
                 `UPDATE users 
-         SET balance = LEAST(
-           balance - CAST($1 AS DECIMAL(16,4)),
-           999999.9999
-         )
-         WHERE id = $2 AND NOT deleted
+         SET balance = balance - CAST($1 AS NUMERIC(40, 6))
+         WHERE id = $2 AND NOT COALESCE(deleted, FALSE)
          RETURNING balance`,
                 [inletCost, user.id]
             )
@@ -35,17 +33,26 @@ export async function POST(req: Request) {
                 throw new Error('Failed to update user balance')
             }
 
-            return NextResponse.json({
-                success: true,
-                balance: Number(userResult.rows[0].balance),
-                inlet_cost: inletCost,
-                message: 'Request successful',
-            })
+        }
+
+        const balanceResult = await query(
+            `SELECT users.balance, currencies.symbol AS currency_symbol
+             FROM users
+             JOIN currency_settings AS settings ON settings.id = 1
+             JOIN currencies
+               ON currencies.code = settings.active_currency_code
+             WHERE users.id = $1`,
+            [user.id]
+        )
+        if (balanceResult.rows.length === 0) {
+            throw new Error('Active currency is not configured')
         }
 
         return NextResponse.json({
             success: true,
-            balance: Number(user.balance),
+            balance: Number(balanceResult.rows[0].balance),
+            currencySymbol: balanceResult.rows[0].currency_symbol,
+            ...(inletCost > 0 ? { inlet_cost: inletCost } : {}),
             message: 'Request successful',
         })
     } catch (error) {

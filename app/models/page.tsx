@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next'
 import { Progress } from 'antd'
 import { toast, Toaster } from 'sonner'
 import { EditableCell } from '@/components/editable-cell'
+import { useCurrency } from '@/components/CurrencyProvider'
 
 interface ModelResponse {
     id: string
@@ -258,6 +259,7 @@ const LoadingState = ({ t }: { t: (key: string) => string }) => (
 
 export default function ModelsPage() {
     const { t } = useTranslation('common')
+    const { currency } = useCurrency()
     const [models, setModels] = useState<Model[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
@@ -892,6 +894,10 @@ export default function ModelsPage() {
             field !== 'per_msg_price' && record.per_msg_price >= 0
 
         return (
+            <div className="flex items-center gap-1">
+                {!(field === 'per_msg_price' && currentValue < 0) && (
+                    <span>{currency.symbol}</span>
+                )}
             <EditableCell
                 value={currentValue}
                 isEditing={isEditing}
@@ -923,6 +929,7 @@ export default function ModelsPage() {
                 })}
                 isPerMsgPrice={field === 'per_msg_price'}
             />
+            </div>
         )
     }
 

@@ -158,7 +158,7 @@ export async function ensureTablesExist() {
           email TEXT NOT NULL,
           name TEXT NOT NULL,
           role TEXT NOT NULL DEFAULT 'user',
-          balance DECIMAL(16, 6) NOT NULL DEFAULT 0,
+          balance NUMERIC(40, 6) NOT NULL DEFAULT 0,
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
           deleted BOOLEAN DEFAULT FALSE
         );
@@ -207,44 +207,19 @@ export async function ensureTablesExist() {
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
           base_model_id TEXT,
-          input_price NUMERIC(10, 6) DEFAULT ${defaultInputPrice},
-          output_price NUMERIC(10, 6) DEFAULT ${defaultOutputPrice},
-          per_msg_price NUMERIC(10, 6) DEFAULT ${defaultPerMsgPrice},
+          input_price NUMERIC(40, 6) DEFAULT ${defaultInputPrice},
+          output_price NUMERIC(40, 6) DEFAULT ${defaultOutputPrice},
+          per_msg_price NUMERIC(40, 6) DEFAULT ${defaultPerMsgPrice},
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
         );
       `)
         } else {
-            try {
-                await query(`
-          DO $$ 
-          BEGIN 
-            BEGIN
-              ALTER TABLE model_prices 
-              ADD COLUMN per_msg_price NUMERIC(10, 6) DEFAULT ${defaultPerMsgPrice};
-            EXCEPTION 
-              WHEN duplicate_column THEN NULL;
-            END;
-          END $$;
-        `)
-            } catch (error) {
-                console.error('Error adding per_msg_price column:', error)
-            }
-
-            try {
-                await query(`
-          DO $$ 
-          BEGIN 
-            BEGIN
-              ALTER TABLE model_prices 
-              ADD COLUMN base_model_id TEXT;
-            EXCEPTION 
-              WHEN duplicate_column THEN NULL;
-            END;
-          END $$;
-        `)
-            } catch (error) {
-                console.error('Error adding base_model_id column:', error)
-            }
+            await query(`
+        ALTER TABLE model_prices
+          ADD COLUMN IF NOT EXISTS per_msg_price NUMERIC(40, 6) DEFAULT ${defaultPerMsgPrice},
+          ADD COLUMN IF NOT EXISTS base_model_id TEXT,
+          ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
+      `)
         }
 
         const userUsageRecordsTableExists = await query(`
@@ -264,12 +239,101 @@ export async function ensureTablesExist() {
           model_name VARCHAR(255) NOT NULL,
           input_tokens INTEGER NOT NULL,
           output_tokens INTEGER NOT NULL,
-          cost DECIMAL(10, 4) NOT NULL,
-          balance_after DECIMAL(10, 4) NOT NULL,
+          cost NUMERIC(40, 6) NOT NULL,
+          balance_after NUMERIC(40, 6) NOT NULL,
           FOREIGN KEY (user_id) REFERENCES users(id)
         );
       `)
         }
+
+          await query(`
+        CREATE TABLE IF NOT EXISTS currencies (
+          code VARCHAR(10) PRIMARY KEY,
+          name VARCHAR(100) NOT NULL,
+          symbol VARCHAR(10) NOT NULL,
+          usd_rate NUMERIC(18, 8) NOT NULL CHECK (usd_rate > 0),
+          CONSTRAINT currencies_usd_rate_unit_check
+            CHECK (UPPER(BTRIM(code)) <> 'USD' OR usd_rate = 1)
+        );
+    `)
+
+          await query(`
+        INSERT INTO currencies (code, name, symbol, usd_rate)
+        VALUES
+          ('USD', 'US Dollar', '$', 1),
+          ('CNY', 'Chinese Yuan', '¥', 7.2)
+        ON CONFLICT (code) DO NOTHING;
+    `)
+
+          await query(`
+        CREATE TABLE IF NOT EXISTS currency_settings (
+          id SMALLINT PRIMARY KEY CHECK (id = 1),
+          active_currency_code VARCHAR(10) NOT NULL REFERENCES currencies(code)
+        );
+    `)
+
+          await query(`
+        INSERT INTO currency_settings (id, active_currency_code)
+        VALUES (1, 'CNY')
+        ON CONFLICT (id) DO NOTHING;
+    `)
+
+          await query(`
+        DO $$
+        BEGIN
+          PERFORM pg_advisory_xact_lock(983701, 1);
+
+          UPDATE currencies
+          SET usd_rate = 1
+          WHERE UPPER(BTRIM(code)) = 'USD' AND usd_rate <> 1;
+
+          IF NOT EXISTS (
+            SELECT 1
+            FROM pg_constraint
+            WHERE conname = 'currencies_usd_rate_unit_check'
+              AND conrelid = 'currencies'::regclass
+          ) THEN
+            ALTER TABLE currencies
+              ADD CONSTRAINT currencies_usd_rate_unit_check
+                CHECK (UPPER(BTRIM(code)) <> 'USD' OR usd_rate = 1);
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'users'
+              AND column_name = 'balance'
+              AND (numeric_precision < 40 OR numeric_scale < 6)
+          ) THEN
+            ALTER TABLE users ALTER COLUMN balance TYPE NUMERIC(40, 6);
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'model_prices'
+              AND column_name IN ('input_price', 'output_price', 'per_msg_price')
+              AND (numeric_precision < 40 OR numeric_scale < 6)
+          ) THEN
+            ALTER TABLE model_prices
+              ALTER COLUMN input_price TYPE NUMERIC(40, 6),
+              ALTER COLUMN output_price TYPE NUMERIC(40, 6),
+              ALTER COLUMN per_msg_price TYPE NUMERIC(40, 6);
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'user_usage_records'
+              AND column_name IN ('cost', 'balance_after')
+              AND (numeric_precision < 40 OR numeric_scale < 6)
+          ) THEN
+            ALTER TABLE user_usage_records
+              ALTER COLUMN cost TYPE NUMERIC(40, 6),
+              ALTER COLUMN balance_after TYPE NUMERIC(40, 6);
+          END IF;
+        END $$;
+    `)
 
         console.log('Database tables initialized successfully')
     } catch (error) {
@@ -407,9 +471,9 @@ export async function updateModelPrice(
         const result = await query(
             `UPDATE model_prices 
        SET 
-         input_price = CAST($2 AS NUMERIC(10,6)),
-         output_price = CAST($3 AS NUMERIC(10,6)),
-         per_msg_price = CAST($4 AS NUMERIC(10,6)),
+         input_price = CAST($2 AS NUMERIC(40,6)),
+         output_price = CAST($3 AS NUMERIC(40,6)),
+         per_msg_price = CAST($4 AS NUMERIC(40,6)),
          updated_at = CURRENT_TIMESTAMP
        WHERE id = $1
        RETURNING *`,

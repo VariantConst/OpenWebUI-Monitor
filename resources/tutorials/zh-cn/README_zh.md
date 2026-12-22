@@ -16,6 +16,8 @@
 
 - 为 OpenWebUI 中的每个模型设置价格；
 - 为每个用户设置余额，根据对话消耗 tokens 和模型价格扣除，并在每条聊天末尾提示；
+- 管理货币和汇率；切换当前货币时同步换算余额、模型价格和历史记录；
+- 通过 API Key 认证的接口为用户充值；
 - 查看用户使用数据和可视化。
 - 一键测试所有模型的可用性。
 
@@ -52,6 +54,20 @@ sudo docker compose up -d
 | DEFAULT_MODEL_PER_MSG_PRICE | 模型默认每条消息价格，设为负数将按 token 计费                                                                              | `-1`   |
 | INIT_BALANCE                | 用户初始余额                                                                                                               | `0`    |
 | COST_ON_INLET               | inlet 时的预扣费金额。可以是所有模型统一的固定数字（如 `0.1`），也可以是针对不同模型的配置（如 `gpt-4:0.32,gpt-3.5:0.01`） | `0`    |
+
+### 货币和余额充值
+
+汇率表示 1 USD 可兑换的数量；USD 的汇率必须为 1。切换当前货币会同时换算余额、模型价格和使用历史。
+
+充值时发送正数金额，最多支持 6 位小数：
+
+```http
+POST /api/v1/users/{id}/balance/recharge
+Authorization: Bearer <API_KEY>
+Content-Type: application/json
+
+{"amount": 10}
+```
 
 ## 函数变量配置
 

@@ -6,6 +6,7 @@ import type { FilterValue } from 'antd/es/table/interface'
 import type { SorterResult } from 'antd/es/table/interface'
 import dayjs from '@/lib/dayjs'
 import { useTranslation } from 'react-i18next'
+import { useCurrency } from '@/components/CurrencyProvider'
 interface UsageRecord {
     id: number
     nickname: string
@@ -40,9 +41,11 @@ interface Props {
 const MobileCard = ({
     record,
     t,
+    currencySymbol,
 }: {
     record: UsageRecord
     t: (key: string) => string
+    currencySymbol: string
 }) => {
     return (
         <div className="p-4 bg-white rounded-xl border border-gray-100/80 shadow-sm transition-all duration-200 hover:shadow-md hover:border-gray-200/80">
@@ -58,10 +61,11 @@ const MobileCard = ({
                 </div>
                 <div className="text-right">
                     <div className="font-medium text-primary">
-                        ¥{Number(record.cost).toFixed(4)}
+                        {currencySymbol}
+                        {Number(record.cost).toFixed(4)}
                     </div>
                     <div className="text-xs text-gray-500 mt-1">
-                        {t('panel.usageDetails.table.balance')}: ¥
+                        {t('panel.usageDetails.table.balance')}: {currencySymbol}
                         {Number(record.balance_after).toFixed(4)}
                     </div>
                 </div>
@@ -98,6 +102,7 @@ export default function UsageRecordsTable({
     onTableChange,
 }: Props) {
     const { t } = useTranslation('common')
+    const { currency } = useCurrency()
 
     const [filters, setFilters] = useState<Record<string, FilterValue | null>>(
         tableParams.filters || {}
@@ -164,7 +169,7 @@ export default function UsageRecordsTable({
             width: 100,
             sorter: true,
             render: (_: unknown, record: UsageRecord) =>
-                `${t('common.currency')}${Number(record.cost).toFixed(4)}`,
+                `${currency.symbol}${Number(record.cost).toFixed(4)}`,
         },
         {
             title: t('panel.usageDetails.table.balance'),
@@ -173,7 +178,7 @@ export default function UsageRecordsTable({
             width: 100,
             sorter: true,
             render: (_: unknown, record: UsageRecord) =>
-                `${t('common.currency')}${Number(record.balance_after).toFixed(2)}`,
+                `${currency.symbol}${Number(record.balance_after).toFixed(2)}`,
         },
     ]
 
@@ -255,6 +260,7 @@ export default function UsageRecordsTable({
                                     key={record.id}
                                     record={record}
                                     t={t}
+                                    currencySymbol={currency.symbol}
                                 />
                             ))}
                         </div>

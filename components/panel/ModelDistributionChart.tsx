@@ -11,6 +11,7 @@ import { MetricToggle } from '@/components/ui/metric-toggle'
 import { useTranslation } from 'react-i18next'
 import { PieChartOutlined } from '@ant-design/icons'
 import { motion } from 'framer-motion'
+import { useCurrency } from '@/components/CurrencyProvider'
 
 interface ModelUsage {
     model_name: string
@@ -28,7 +29,8 @@ interface ModelDistributionChartProps {
 const getPieOption = (
     models: ModelUsage[],
     metric: 'cost' | 'count',
-    t: (key: string) => string
+    t: (key: string) => string,
+    currencySymbol: string
 ) => {
     const pieData = models
         .map((item) => ({
@@ -98,7 +100,7 @@ const getPieOption = (
               <span class="font-mono text-sm font-medium text-gray-900">
                 ${
                     metric === 'cost'
-                        ? `${t('common.currency')}${params.value.toFixed(4)}`
+                        ? `${currencySymbol}${params.value.toFixed(4)}`
                         : `${params.value} ${t('common.count')}`
                 }
               </span>
@@ -161,7 +163,7 @@ const getPieOption = (
                             `{name|${params.name}}`,
                             `{value|${
                                 metric === 'cost'
-                                    ? `${t('common.currency')}${params.value.toFixed(4)}`
+                                    ? `${currencySymbol}${params.value.toFixed(4)}`
                                     : `${params.value} ${t('common.count')}`
                             }}`,
                             `{per|${percentage}%}`,
@@ -237,7 +239,7 @@ const getPieOption = (
                 style: {
                     text:
                         metric === 'cost'
-                            ? `${t('common.total')}\n${t('common.currency')}${total.toFixed(
+                            ? `${t('common.total')}\n${currencySymbol}${total.toFixed(
                                   2
                               )}`
                             : `${t('common.total')}\n${total}${t('common.count')}`,
@@ -264,18 +266,21 @@ export default function ModelDistributionChart({
 }: ModelDistributionChartProps) {
     const chartRef = useRef<ECharts>()
     const { t } = useTranslation('common')
+    const { currency } = useCurrency()
 
     useEffect(() => {
         const handleResize = () => {
             if (chartRef.current) {
                 chartRef.current.resize()
-                chartRef.current.setOption(getPieOption(models, metric, t))
+                chartRef.current.setOption(
+                    getPieOption(models, metric, t, currency.symbol)
+                )
             }
         }
 
         window.addEventListener('resize', handleResize)
         return () => window.removeEventListener('resize', handleResize)
-    }, [metric, models, t])
+    }, [metric, models, t, currency.symbol])
 
     return (
         <motion.div
@@ -314,7 +319,12 @@ export default function ModelDistributionChart({
                     ) : (
                         <div className="h-[350px] sm:h-[450px] transition-all duration-300">
                             <ReactECharts
-                                option={getPieOption(models, metric, t)}
+                                option={getPieOption(
+                                    models,
+                                    metric,
+                                    t,
+                                    currency.symbol
+                                )}
                                 style={{ height: '100%', width: '100%' }}
                                 onChartReady={(instance) =>
                                     (chartRef.current = instance)

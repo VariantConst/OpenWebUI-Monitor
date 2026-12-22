@@ -15,6 +15,7 @@ import {
     X,
     Settings,
     ChevronDown,
+    DollarSign,
 } from 'lucide-react'
 import DatabaseBackup from './DatabaseBackup'
 import { APP_VERSION } from '@/lib/version'
@@ -279,6 +280,13 @@ export default function Header() {
             label: t('home.features.users.title'),
             color: 'from-rose-500/10 to-pink-500/10',
             hoverColor: 'group-hover:text-rose-600',
+        },
+        {
+            path: '/currencies',
+            icon: <DollarSign className="w-5 h-5" />,
+            label: t('home.features.currencies.title'),
+            color: 'from-amber-500/10 to-yellow-500/10',
+            hoverColor: 'group-hover:text-amber-600',
         },
         {
             path: '/panel',

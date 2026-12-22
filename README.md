@@ -18,6 +18,8 @@ A monitoring dashboard for OpenWebUI that tracks usage and manages user balances
 
 - Set prices for each model in OpenWebUI;
 - Set balance for each user, deduct based on token consumption and model prices, with notifications at the end of each chat;
+- Configure currencies and exchange rates, and convert balances, prices, and usage history when changing the active currency;
+- Recharge user balances through the API-key-protected recharge endpoint;
 - View user data and visualizations;
 - One-click test for all model availability.
 
@@ -54,6 +56,20 @@ sudo docker compose up -d
 | DEFAULT_MODEL_PER_MSG_PRICE | Default model price for each message, in USD                                                                                                | `-1`          |
 | INIT_BALANCE                | Initial user balance                                                                                                                        | `0`           |
 | COST_ON_INLET               | Pre-deduction amount on inlet. Can be a fixed number for all models (e.g. `0.1`), or model-specific format (e.g. `gpt-4:0.32,gpt-3.5:0.01`) | `0`           |
+
+### Currencies and balance recharge
+
+Currency exchange factors are expressed as units per 1 USD. USD must always use a factor of `1`. Switching the active currency converts balances, model prices, and usage history together.
+
+To recharge a user's balance, send a positive amount with up to 6 decimal places:
+
+```http
+POST /api/v1/users/{id}/balance/recharge
+Authorization: Bearer <API_KEY>
+Content-Type: application/json
+
+{"amount": 10}
+```
 
 ## Function Variable Configuration
 

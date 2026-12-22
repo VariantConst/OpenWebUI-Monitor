@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next'
 import { BarChartOutlined } from '@ant-design/icons'
 import { Card as ShadcnCard } from '@/components/ui/card'
 import { motion } from 'framer-motion'
+import { useCurrency } from '@/components/CurrencyProvider'
 
 interface UserUsage {
     nickname: string
@@ -26,7 +27,8 @@ interface UserRankingChartProps {
 const getBarOption = (
     users: UserUsage[],
     metric: 'cost' | 'count',
-    t: (key: string) => string
+    t: (key: string) => string,
+    currencySymbol: string
 ) => {
     const columnData = users
         .map((item) => ({
@@ -113,7 +115,7 @@ const getBarOption = (
                 fontSize: 12,
                 formatter: (value: number) => {
                     if (metric === 'cost') {
-                        return `¥${value.toFixed(1)}`
+                        return `${currencySymbol}${value.toFixed(1)}`
                     }
                     return `${value}次`
                 },
@@ -213,18 +215,21 @@ export default function UserRankingChart({
 }: UserRankingChartProps) {
     const { t } = useTranslation('common')
     const chartRef = useRef<ECharts>()
+    const { currency } = useCurrency()
 
     useEffect(() => {
         const handleResize = () => {
             if (chartRef.current) {
                 chartRef.current.resize()
-                chartRef.current.setOption(getBarOption(users, metric, t))
+                chartRef.current.setOption(
+                    getBarOption(users, metric, t, currency.symbol)
+                )
             }
         }
 
         window.addEventListener('resize', handleResize)
         return () => window.removeEventListener('resize', handleResize)
-    }, [metric, users, t])
+    }, [metric, users, t, currency.symbol])
 
     const onChartReady = (instance: ECharts) => {
         chartRef.current = instance
@@ -297,7 +302,12 @@ export default function UserRankingChart({
                     ) : (
                         <div className="h-[350px] sm:h-[450px] transition-all duration-300">
                             <ReactECharts
-                                option={getBarOption(users, metric, t)}
+                                option={getBarOption(
+                                    users,
+                                    metric,
+                                    t,
+                                    currency.symbol
+                                )}
                                 style={{ height: '100%', width: '100%' }}
                                 onChartReady={onChartReady}
                                 className="bar-chart"

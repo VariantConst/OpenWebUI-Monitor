@@ -21,6 +21,32 @@
         "enterValue": "Enter Value"
     },
 
+    "currencies": {
+        "title": "Currency Settings",
+        "description": "Exchange rates are the units received for 1 USD. Switching the active currency converts balances, model prices, and history.",
+        "current": "Active currency",
+        "code": "Code",
+        "name": "Name",
+        "symbol": "Symbol",
+        "usdRate": "Units per 1 USD",
+        "status": "Status",
+        "active": "Active",
+        "actions": "Actions",
+        "activate": "Activate",
+        "editTitle": "Edit {{code}}",
+        "addTitle": "Add currency",
+        "codeRequired": "Enter a currency code",
+        "codeInvalid": "Use 3-10 letters or digits, starting with a letter",
+        "nameRequired": "Enter a currency name",
+        "symbolRequired": "Enter a currency symbol",
+        "rateRequired": "Enter an exchange factor",
+        "loadError": "Failed to load currencies",
+        "saveError": "Failed to save currency",
+        "activateError": "Failed to activate currency",
+        "updated": "Currency updated",
+        "created": "Currency created",
+        "activated": "Switched to {{code}}; balances, prices, and history were converted."
+    },
     "auth": {
         "accessToken": "Access Token",
         "accessTokenPlaceholder": "Please enter access token",
@@ -69,6 +95,9 @@
             "models": {
                 "title": "Model",
                 "description": "Price Management"
+            },
+            "currencies": {
+                "title": "Currencies"
             },
             "users": {
                 "title": "User",

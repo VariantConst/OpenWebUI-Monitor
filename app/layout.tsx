@@ -6,6 +6,7 @@ import AuthCheck from '@/components/AuthCheck'
 import { Toaster } from '@/components/ui/toaster'
 import I18nProvider from '@/components/I18nProvider'
 import HtmlLangWrapper from '@/components/HtmlLangWrapper'
+import CurrencyProvider from '@/components/CurrencyProvider'
 
 const geistSans = localFont({
     src: './fonts/GeistVF.woff',
@@ -35,8 +36,10 @@ export default function RootLayout({
                 <I18nProvider>
                     <HtmlLangWrapper />
                     <AuthCheck>
-                        <Header />
-                        {children}
+                        <CurrencyProvider>
+                            <Header />
+                            {children}
+                        </CurrencyProvider>
                     </AuthCheck>
                     <Toaster />
                 </I18nProvider>
