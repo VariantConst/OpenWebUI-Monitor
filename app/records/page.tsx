@@ -17,6 +17,7 @@ import { motion } from 'framer-motion'
 import { toast, Toaster } from 'sonner'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { useCurrency } from '@/components/CurrencyProvider'
 
 const { RangePicker } = DatePicker
 
@@ -41,6 +42,7 @@ interface TableParams {
 
 export default function RecordsPage() {
     const { t } = useTranslation('common')
+    const { currency, syncCurrency } = useCurrency()
     const [loading, setLoading] = useState(true)
     const [records, setRecords] = useState<UsageRecord[]>([])
     const [users, setUsers] = useState<string[]>([])
@@ -111,7 +113,7 @@ export default function RecordsPage() {
             width: 120,
             render: (value) => (
                 <div className="font-medium text-primary">
-                    {t('common.currency')}
+                    {currency.symbol}
                     {Number(value).toFixed(4)}
                 </div>
             ),
@@ -125,7 +127,7 @@ export default function RecordsPage() {
             width: 120,
             render: (value) => (
                 <div className="font-medium">
-                    {t('common.currency')}
+                    {currency.symbol}
                     {Number(value).toFixed(4)}
                 </div>
             ),
@@ -178,6 +180,7 @@ export default function RecordsPage() {
                 `/api/v1/panel/records?${searchParams.toString()}`
             )
             const data = await response.json()
+            syncCurrency(data.currencyCode)
 
             setRecords(data.records)
             setTableParams({

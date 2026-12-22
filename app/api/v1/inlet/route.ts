@@ -1,15 +1,81 @@
 import { NextResponse } from 'next/server'
-import { getOrCreateUser } from '@/lib/db/users'
-import { query } from '@/lib/db/client'
+import {
+    convertDefaultAmount,
+    ensureTablesExist,
+    lockActiveCurrency,
+    withTransaction,
+} from '@/lib/db/client'
 import { getModelInletCost } from '@/lib/utils/inlet-cost'
 
 export async function POST(req: Request) {
     try {
         const data = await req.json()
-        const user = await getOrCreateUser(data.user)
+        await ensureTablesExist()
+        const userData = data.user
         const modelId = data.body?.model
 
-        if (user.deleted) {
+        const result = await withTransaction(async (client) => {
+            const currency = await lockActiveCurrency(client)
+            const initialBalance = convertDefaultAmount(
+                Number(process.env.INIT_BALANCE || '0') || 0,
+                currency.defaultsFactor
+            )
+
+            const userResult = await client.query(
+                `INSERT INTO users (id, email, name, role, balance)
+                 VALUES ($1, $2, $3, $4, CAST($5 AS NUMERIC(40, 6)))
+                 ON CONFLICT (id) DO UPDATE
+                 SET email = EXCLUDED.email, name = EXCLUDED.name
+                 RETURNING id, balance, deleted`,
+                [
+                    userData.id,
+                    userData.email,
+                    userData.name,
+                    userData.role || 'user',
+                    initialBalance,
+                ]
+            )
+            const user = userResult.rows[0]
+
+            if (user.deleted) {
+                return { deleted: true as const }
+            }
+
+            const inletCost = convertDefaultAmount(
+                getModelInletCost(modelId),
+                currency.defaultsFactor
+            )
+            let balance = Number(user.balance)
+
+            if (inletCost > 0) {
+                const updated = await client.query(
+                    `UPDATE users
+                     SET balance = balance - CAST($1 AS NUMERIC(40, 6))
+                     WHERE id = $2 AND NOT COALESCE(deleted, FALSE)
+                     RETURNING balance`,
+                    [inletCost, user.id]
+                )
+                if (updated.rows.length === 0) {
+                    throw new Error('Failed to update user balance')
+                }
+                balance = Number(updated.rows[0].balance)
+
+                await client.query(
+                    `INSERT INTO inlet_precharges (user_id, model_id, amount, currency_code)
+                     VALUES ($1, $2, CAST($3 AS NUMERIC(40, 6)), $4)`,
+                    [user.id, modelId ?? '', inletCost, currency.code]
+                )
+            }
+
+            return {
+                deleted: false as const,
+                balance,
+                inletCost,
+                currency,
+            }
+        })
+
+        if (result.deleted) {
             return NextResponse.json({
                 success: true,
                 balance: -1,
@@ -17,35 +83,12 @@ export async function POST(req: Request) {
             })
         }
 
-        const inletCost = getModelInletCost(modelId)
-
-        if (inletCost > 0) {
-            const userResult = await query(
-                `UPDATE users 
-         SET balance = LEAST(
-           balance - CAST($1 AS DECIMAL(16,4)),
-           999999.9999
-         )
-         WHERE id = $2 AND NOT deleted
-         RETURNING balance`,
-                [inletCost, user.id]
-            )
-
-            if (userResult.rows.length === 0) {
-                throw new Error('Failed to update user balance')
-            }
-
-            return NextResponse.json({
-                success: true,
-                balance: Number(userResult.rows[0].balance),
-                inlet_cost: inletCost,
-                message: 'Request successful',
-            })
-        }
-
         return NextResponse.json({
             success: true,
-            balance: Number(user.balance),
+            balance: result.balance,
+            currencyCode: result.currency.code,
+            currencySymbol: result.currency.symbol,
+            ...(result.inletCost > 0 ? { inlet_cost: result.inletCost } : {}),
             message: 'Request successful',
         })
     } catch (error) {

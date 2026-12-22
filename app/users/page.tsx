@@ -25,6 +25,7 @@ import { EditableCell } from '@/components/editable-cell'
 import { motion, AnimatePresence } from 'framer-motion'
 import { createPortal } from 'react-dom'
 import { toast, Toaster } from 'sonner'
+import { useCurrency } from '@/components/CurrencyProvider'
 
 interface User {
     id: string
@@ -73,19 +74,21 @@ const TABLE_STYLES = `
   [&_.ant-pagination-next_.ant-pagination-item-link]:!border-border/40
 `
 
-const formatBalance = (balance: number | string) => {
+const formatBalance = (balance: number | string, currencySymbol: string) => {
     const num = typeof balance === 'number' ? balance : Number(balance)
-    return isFinite(num) ? num.toFixed(4) : '0.0000'
+    return `${currencySymbol}${isFinite(num) ? num.toFixed(4) : '0.0000'}`
 }
 
 const UserDetailsModal = ({
     user,
     onClose,
     t,
+    currencySymbol,
 }: {
     user: User | null
     onClose: () => void
     t: TFunction
+    currencySymbol: string
 }) => {
     if (!user) return null
 
@@ -160,7 +163,10 @@ const UserDetailsModal = ({
                                         {t('users.balance')}
                                     </div>
                                     <div className="p-3 bg-muted/50 rounded-lg text-sm">
-                                        {formatBalance(user.balance)}
+                                        {formatBalance(
+                                            user.balance,
+                                            currencySymbol
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -298,6 +304,10 @@ const LoadingState = ({ t }: { t: TFunction }) => (
 
 export default function UsersPage() {
     const { t } = useTranslation('common')
+    const { currency, syncCurrency } = useCurrency()
+    const [dataCurrencyCode, setDataCurrencyCode] = useState<string | null>(
+        null
+    )
     const [users, setUsers] = useState<User[]>([])
     const [blacklistUsers, setBlacklistUsers] = useState<User[]>([])
     const [loading, setLoading] = useState(false)
@@ -337,6 +347,8 @@ export default function UsersPage() {
             })
             const data = await res.json()
             if (!res.ok) throw new Error(data.error)
+            setDataCurrencyCode(data.currencyCode ?? null)
+            syncCurrency(data.currencyCode)
 
             if (isBlacklist) {
                 setBlacklistUsers(data.users)
@@ -398,11 +410,20 @@ export default function UsersPage() {
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({ balance: newBalance }),
+                body: JSON.stringify({
+                    balance: newBalance,
+                    currencyCode: dataCurrencyCode ?? undefined,
+                }),
             })
 
             const data = await res.json()
             console.log('Update balance response:', data)
+
+            if (res.status === 409) {
+                syncCurrency(data.activeCurrency)
+                fetchUsers(currentPage, false)
+                throw new Error(t('currencies.changedReload'))
+            }
 
             if (!res.ok) {
                 throw new Error(
@@ -579,7 +600,8 @@ export default function UsersPage() {
                         <span className="text-sm text-muted-foreground">
                             {t('users.balance')}
                         </span>
-                        <div className="flex-1 max-w-[200px]">
+                        <div className="flex flex-1 max-w-[200px] items-center gap-1">
+                            <span>{currency.symbol}</span>
                             <EditableCell
                                 value={record.balance}
                                 isEditing={record.id === editingKey}
@@ -592,7 +614,7 @@ export default function UsersPage() {
                                 validateValue={(value) => ({
                                     isValid: isFinite(value),
                                     errorMessage: t('error.invalidNumber'),
-                                    maxValue: 999999.9999,
+                                    maxValue: 9_999_999_999.999999,
                                 })}
                             />
                         </div>
@@ -646,7 +668,8 @@ export default function UsersPage() {
                     const isEditing = record.id === editingKey
 
                     return (
-                        <div className="flex items-center gap-4">
+                        <div className="flex items-center gap-2">
+                            <span>{currency.symbol}</span>
                             <div className="flex-1">
                                 <EditableCell
                                     value={balance}
@@ -660,7 +683,7 @@ export default function UsersPage() {
                                     validateValue={(value) => ({
                                         isValid: isFinite(value),
                                         errorMessage: t('error.invalidNumber'),
-                                        maxValue: 999999.9999,
+                                        maxValue: 9_999_999_999.999999,
                                     })}
                                 />
                             </div>
@@ -1015,6 +1038,7 @@ export default function UsersPage() {
                         user={selectedUser}
                         onClose={() => setSelectedUser(null)}
                         t={t}
+                        currencySymbol={currency.symbol}
                     />
                 )}
             </AnimatePresence>

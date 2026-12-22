@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server'
-import { ensureTablesExist, getOrCreateModelPrices } from '@/lib/db/client'
+import {
+    ensureTablesExist,
+    getDefaultModelPrices,
+    getOrCreateModelPrices,
+} from '@/lib/db/client'
 import { verifyApiToken } from '@/lib/auth'
 
 interface ModelInfo {
@@ -77,24 +81,25 @@ export async function GET(req: Request) {
             })
         })
 
-        const modelsWithPrices = await getOrCreateModelPrices(
-            data.data.map((item) => {
-                let baseModelId = item.info?.base_model_id
+        const { currency, prices: modelsWithPrices } =
+            await getOrCreateModelPrices(
+                data.data.map((item) => {
+                    let baseModelId = item.info?.base_model_id
 
-                if (!baseModelId && item.id) {
-                    const idParts = String(item.id).split('.')
-                    if (idParts.length > 1) {
-                        baseModelId = idParts[idParts.length - 1]
+                    if (!baseModelId && item.id) {
+                        const idParts = String(item.id).split('.')
+                        if (idParts.length > 1) {
+                            baseModelId = idParts[idParts.length - 1]
+                        }
                     }
-                }
 
-                return {
-                    id: String(item.id),
-                    name: String(item.name),
-                    base_model_id: baseModelId,
-                }
-            })
-        )
+                    return {
+                        id: String(item.id),
+                        name: String(item.name),
+                        base_model_id: baseModelId,
+                    }
+                })
+            )
 
         const dbModelsMap = new Map()
         modelsWithPrices.forEach((model) => {
@@ -109,9 +114,7 @@ export async function GET(req: Request) {
         const validModels = Array.from(apiModelsMap.entries()).map(
             ([id, apiModel]) => {
                 const dbModel = dbModelsMap.get(id) || {
-                    input_price: 60,
-                    output_price: 60,
-                    per_msg_price: -1,
+                    ...getDefaultModelPrices(currency.defaultsFactor),
                     updated_at: new Date(),
                 }
 
@@ -137,7 +140,9 @@ export async function GET(req: Request) {
             }
         )
 
-        return NextResponse.json(validModels)
+        return NextResponse.json(validModels, {
+            headers: { 'X-Currency-Code': currency.code },
+        })
     } catch (error) {
         console.error('Error fetching models:', error)
         return NextResponse.json(

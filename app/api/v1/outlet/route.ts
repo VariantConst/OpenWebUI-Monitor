@@ -1,188 +1,187 @@
 import { NextResponse } from 'next/server'
 import { encode } from 'gpt-tokenizer/model/gpt-4'
-import { Pool, PoolClient } from 'pg'
-import { createClient } from '@vercel/postgres'
-import { query, getClient } from '@/lib/db/client'
-import { getModelInletCost } from '@/lib/utils/inlet-cost'
-
-const isVercel = process.env.VERCEL === '1'
+import {
+    ensureTablesExist,
+    getDefaultModelPrices,
+    lockActiveCurrency,
+    withTransaction,
+} from '@/lib/db/client'
 
 interface Message {
     role: string
     content: string
+    usage?: {
+        prompt_tokens?: number
+        completion_tokens?: number
+    }
 }
 
 interface ModelPrice {
-    id: string
-    name: string
-    input_price: number
-    output_price: number
-    per_msg_price: number
-}
-
-type DbClient = ReturnType<typeof createClient> | Pool | PoolClient
-
-async function getModelPrice(modelId: string): Promise<ModelPrice | null> {
-    const result = await query(
-        `SELECT id, name, input_price, output_price, per_msg_price 
-     FROM model_prices 
-     WHERE id = $1`,
-        [modelId]
-    )
-
-    if (result.rows[0]) {
-        return result.rows[0]
-    }
-
-    const defaultInputPrice = parseFloat(
-        process.env.DEFAULT_MODEL_INPUT_PRICE || '60'
-    )
-    const defaultOutputPrice = parseFloat(
-        process.env.DEFAULT_MODEL_OUTPUT_PRICE || '60'
-    )
-
-    if (
-        isNaN(defaultInputPrice) ||
-        defaultInputPrice < 0 ||
-        isNaN(defaultOutputPrice) ||
-        defaultOutputPrice < 0
-    ) {
-        return null
-    }
-
-    return {
-        id: modelId,
-        name: modelId,
-        input_price: defaultInputPrice,
-        output_price: defaultOutputPrice,
-        per_msg_price: -1,
-    }
+    input_price: string | number
+    output_price: string | number
+    per_msg_price: string | number
 }
 
 export async function POST(req: Request) {
-    const client = (await getClient()) as DbClient
-    let pgClient: DbClient | null = null
-
     try {
-        if (isVercel) {
-            pgClient = client
-        } else {
-            pgClient = await (client as Pool).connect()
-        }
-
+        await ensureTablesExist()
         const data = await req.json()
         const modelId = data.body.model
         const userId = data.user.id
         const userName = data.user.name || 'Unknown User'
 
-        await query('BEGIN')
+        const result = await withTransaction(async (client) => {
+            const currency = await lockActiveCurrency(client)
 
-        const modelPrice = await getModelPrice(modelId)
-        if (!modelPrice) {
-            throw new Error(`Fail to fetch price info of model ${modelId}`)
-        }
-
-        const lastMessage = data.body.messages[data.body.messages.length - 1]
-
-        let inputTokens: number
-        let outputTokens: number
-        if (
-            lastMessage.usage &&
-            lastMessage.usage.prompt_tokens &&
-            lastMessage.usage.completion_tokens
-        ) {
-            inputTokens = lastMessage.usage.prompt_tokens
-            outputTokens = lastMessage.usage.completion_tokens
-        } else {
-            outputTokens = encode(lastMessage.content).length
-            const totalTokens = data.body.messages.reduce(
-                (sum: number, msg: Message) => sum + encode(msg.content).length,
-                0
+            const modelPriceResult = await client.query(
+                `SELECT input_price, output_price, per_msg_price
+             FROM model_prices
+             WHERE id = $1`,
+                [modelId]
             )
-            inputTokens = totalTokens - outputTokens
-        }
 
-        let totalCost: number
-        if (outputTokens === 0) {
-            totalCost = 0
-            console.log('No charge for zero output tokens')
-        } else if (modelPrice.per_msg_price >= 0) {
-            totalCost = Number(modelPrice.per_msg_price)
-            console.log(
-                `Using fixed pricing: ${totalCost} (${modelPrice.per_msg_price} per message)`
+            let modelPrice: ModelPrice
+            const modelPriceRow = modelPriceResult.rows[0]
+            if (modelPriceRow) {
+                modelPrice = modelPriceRow
+            } else {
+                const defaults = getDefaultModelPrices(currency.defaultsFactor)
+                if (
+                    !Number.isFinite(defaults.input_price) ||
+                    defaults.input_price < 0 ||
+                    !Number.isFinite(defaults.output_price) ||
+                    defaults.output_price < 0
+                ) {
+                    throw new Error(
+                        `Fail to fetch price info of model ${modelId}`
+                    )
+                }
+                modelPrice = {
+                    input_price: defaults.input_price,
+                    output_price: defaults.output_price,
+                    per_msg_price: -1,
+                }
+            }
+
+            const lastMessage =
+                data.body.messages[data.body.messages.length - 1]
+
+            let inputTokens: number
+            let outputTokens: number
+            if (
+                lastMessage.usage?.prompt_tokens !== undefined &&
+                lastMessage.usage?.completion_tokens !== undefined
+            ) {
+                inputTokens = lastMessage.usage.prompt_tokens
+                outputTokens = lastMessage.usage.completion_tokens
+            } else {
+                outputTokens = encode(lastMessage.content).length
+                const totalTokens = data.body.messages.reduce(
+                    (sum: number, msg: Message) =>
+                        sum + encode(msg.content).length,
+                    0
+                )
+                inputTokens = totalTokens - outputTokens
+            }
+
+            let totalCost: number
+            if (outputTokens === 0) {
+                totalCost = 0
+                console.log('No charge for zero output tokens')
+            } else if (Number(modelPrice.per_msg_price) >= 0) {
+                totalCost = Number(modelPrice.per_msg_price)
+                console.log(
+                    `Using fixed pricing: ${totalCost} (${modelPrice.per_msg_price} per message)`
+                )
+            } else {
+                const inputCost =
+                    (inputTokens / 1_000_000) * Number(modelPrice.input_price)
+                const outputCost =
+                    (outputTokens / 1_000_000) * Number(modelPrice.output_price)
+                totalCost = inputCost + outputCost
+            }
+            totalCost = Number(totalCost.toFixed(6))
+
+            // Refund the matching inlet precharge in the currency it was charged in.
+            const prechargeResult = await client.query(
+                `DELETE FROM inlet_precharges
+             WHERE id = (
+                 SELECT id FROM inlet_precharges
+                 WHERE user_id = $1 AND model_id = $2
+                 ORDER BY id
+                 LIMIT 1
+                 FOR UPDATE SKIP LOCKED
+             )
+             RETURNING amount, currency_code`,
+                [userId, modelId ?? '']
             )
-        } else {
-            const inputCost = (inputTokens / 1_000_000) * modelPrice.input_price
-            const outputCost =
-                (outputTokens / 1_000_000) * modelPrice.output_price
-            totalCost = inputCost + outputCost
-        }
+            let inletCost = 0
+            const precharge = prechargeResult.rows[0]
+            if (precharge) {
+                const rateResult = await client.query(
+                    `SELECT usd_rate FROM currencies WHERE code = $1`,
+                    [precharge.currency_code]
+                )
+                const prechargeRate = Number(rateResult.rows[0]?.usd_rate)
+                if (!Number.isFinite(prechargeRate) || prechargeRate <= 0) {
+                    throw new Error(
+                        `Unknown precharge currency ${precharge.currency_code}`
+                    )
+                }
+                inletCost = Number(
+                    (
+                        (Number(precharge.amount) * currency.usdRate) /
+                        prechargeRate
+                    ).toFixed(6)
+                )
+            }
+            const actualCost = Number((totalCost - inletCost).toFixed(6))
 
-        const inletCost = getModelInletCost(modelId)
+            const userResult = await client.query(
+                `UPDATE users
+             SET balance = balance - CAST($1 AS NUMERIC(40, 6))
+             WHERE id = $2 AND NOT COALESCE(deleted, FALSE)
+             RETURNING balance`,
+                [actualCost, userId]
+            )
 
-        const actualCost = totalCost - inletCost
+            if (userResult.rows.length === 0) {
+                throw new Error('User does not exist')
+            }
 
-        const userResult = await query(
-            `UPDATE users 
-       SET balance = LEAST(
-         balance - CAST($1 AS DECIMAL(16,4)),
-         999999.9999
-       )
-       WHERE id = $2
-       RETURNING balance`,
-            [actualCost, userId]
-        )
+            const newBalance = Number(userResult.rows[0].balance)
 
-        if (userResult.rows.length === 0) {
-            throw new Error('User does not exist')
-        }
+            await client.query(
+                `INSERT INTO user_usage_records (
+                user_id, nickname, model_name,
+                input_tokens, output_tokens, cost, balance_after
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                [
+                    userId,
+                    userName,
+                    modelId,
+                    inputTokens,
+                    outputTokens,
+                    totalCost,
+                    newBalance,
+                ]
+            )
 
-        const newBalance = Number(userResult.rows[0].balance)
-
-        if (newBalance > 999999.9999) {
-            throw new Error('Balance exceeds maximum allowed value')
-        }
-
-        await query(
-            `INSERT INTO user_usage_records (
-        user_id, nickname, model_name, 
-        input_tokens, output_tokens, 
-        cost, balance_after
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-            [
-                userId,
-                userName,
-                modelId,
-                inputTokens,
-                outputTokens,
-                totalCost,
-                newBalance,
-            ]
-        )
-
-        await query('COMMIT')
-
-        console.log(
-            JSON.stringify({
+            return {
                 success: true,
                 inputTokens,
                 outputTokens,
                 totalCost,
                 newBalance,
+                currencyCode: currency.code,
+                currencySymbol: currency.symbol,
                 message: 'Request successful',
-            })
-        )
-
-        return NextResponse.json({
-            success: true,
-            inputTokens,
-            outputTokens,
-            totalCost,
-            newBalance,
-            message: 'Request successful',
+            }
         })
+        console.log(JSON.stringify(result))
+
+        return NextResponse.json(result)
     } catch (error) {
-        await query('ROLLBACK')
         console.error('Outlet error:', error)
         return NextResponse.json(
             {
@@ -196,9 +195,5 @@ export async function POST(req: Request) {
             },
             { status: 500 }
         )
-    } finally {
-        if (!isVercel && pgClient && 'release' in pgClient) {
-            pgClient.release()
-        }
     }
 }

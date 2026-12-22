@@ -23,6 +23,7 @@ import {
     TableOutlined,
 } from '@ant-design/icons'
 import { Crown, Trophy } from 'lucide-react'
+import { useCurrency } from '@/components/CurrencyProvider'
 
 interface ModelUsage {
     model_name: string
@@ -69,6 +70,7 @@ interface TableParams {
 
 export default function PanelPage() {
     const { t } = useTranslation('common')
+    const { currency, syncCurrency } = useCurrency()
     const [loading, setLoading] = useState(true)
     const [tableLoading, setTableLoading] = useState(true)
     const [dateRange, setDateRange] = useState<[Date, Date]>([
@@ -127,6 +129,7 @@ export default function PanelPage() {
             if (!response.ok) throw new Error('Failed to fetch data')
 
             const data = await response.json()
+            syncCurrency(data.currencyCode)
             setUsageData(data)
 
             if (timeRangeType === 'all') {
@@ -187,6 +190,7 @@ export default function PanelPage() {
                 }
             )
             const data = await response.json()
+            syncCurrency(data.currencyCode)
 
             setRecords(data.records)
             setTableParams({
@@ -374,7 +378,7 @@ export default function PanelPage() {
                                         <p className="text-2xl font-bold text-primary">
                                             {loading
                                                 ? '-'
-                                                : `${t('common.currency')}${usageData.models
+                                                : `${currency.symbol}${usageData.models
                                                       .reduce(
                                                           (sum, model) =>
                                                               sum +

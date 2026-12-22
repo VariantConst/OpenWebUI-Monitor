@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { updateModelPrice } from '@/lib/db/client'
+import {
+    CurrencyMismatchError,
+    ensureTablesExist,
+    lockActiveCurrency,
+    updateModelPrice,
+    withTransaction,
+} from '@/lib/db/client'
 import { verifyApiToken } from '@/lib/auth'
 
 interface PriceUpdate {
@@ -51,58 +57,34 @@ export async function POST(request: NextRequest) {
                 return true
             })
 
-        console.log('Update data after processing:', validUpdates)
         console.log(
             `Successfully verified price updating requests of ${validUpdates.length} models`
         )
 
-        const results = await Promise.all(
-            validUpdates.map(async (update: PriceUpdate) => {
-                try {
-                    console.log('Updating model prices:', {
-                        id: update.id,
-                        input_price: update.input_price,
-                        output_price: update.output_price,
-                        per_msg_price: update.per_msg_price,
-                    })
+        await ensureTablesExist()
+        const results = await withTransaction(async (client) => {
+            await lockActiveCurrency(
+                client,
+                Array.isArray(data) ? undefined : data.currencyCode
+            )
 
-                    const result = await updateModelPrice(
-                        update.id,
-                        update.input_price,
-                        update.output_price,
-                        update.per_msg_price
-                    )
-
-                    console.log('Update results:', {
-                        id: update.id,
-                        success: !!result,
-                        result,
-                    })
-
-                    return {
-                        id: update.id,
-                        success: !!result,
-                        data: result,
-                    }
-                } catch (error) {
-                    console.error('Fail to update:', {
-                        id: update.id,
-                        error:
-                            error instanceof Error
-                                ? error.message
-                                : 'Unknown error',
-                    })
-                    return {
-                        id: update.id,
-                        success: false,
-                        error:
-                            error instanceof Error
-                                ? error.message
-                                : 'Unknown error',
-                    }
-                }
-            })
-        )
+            const updateResults = []
+            for (const update of validUpdates as PriceUpdate[]) {
+                const result = await updateModelPrice(
+                    client,
+                    update.id,
+                    update.input_price,
+                    update.output_price,
+                    update.per_msg_price
+                )
+                updateResults.push({
+                    id: update.id,
+                    success: !!result,
+                    data: result,
+                })
+            }
+            return updateResults
+        })
 
         const successCount = results.filter((r) => r.success).length
         console.log(`Successfully updated prices of ${successCount} models`)
@@ -113,6 +95,12 @@ export async function POST(request: NextRequest) {
             results,
         })
     } catch (error) {
+        if (error instanceof CurrencyMismatchError) {
+            return NextResponse.json(
+                { error: error.message, activeCurrency: error.active },
+                { status: 409 }
+            )
+        }
         console.error('Batch update failed:', error)
         return NextResponse.json(
             { error: 'Batch update failed' },

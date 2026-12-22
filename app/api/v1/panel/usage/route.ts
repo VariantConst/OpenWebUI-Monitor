@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { query } from '@/lib/db/client'
+import { ensureTablesExist, withCurrencySnapshot } from '@/lib/db/client'
 import { verifyApiToken } from '@/lib/auth'
 
 export async function GET(request: Request) {
@@ -22,10 +22,14 @@ export async function GET(request: Request) {
 
         const params = startTime && endTime ? [startTime, endTime] : []
 
-        const [modelResult, userResult, timeRangeResult, statsResult] =
-            await Promise.all([
-                query(
-                    `
+        await ensureTablesExist()
+        const { currencyCode, result: queryResults } =
+            await withCurrencySnapshot((client) => {
+                const query = (text: string, values: unknown[] = []) =>
+                    client.query(text, values)
+                return Promise.all([
+                    query(
+                        `
         SELECT 
           model_name,
           COUNT(*) as total_count,
@@ -35,10 +39,10 @@ export async function GET(request: Request) {
         GROUP BY model_name
         ORDER BY total_cost DESC
       `,
-                    params
-                ),
-                query(
-                    `
+                        params
+                    ),
+                    query(
+                        `
         SELECT 
           nickname,
           COUNT(*) as total_count,
@@ -48,25 +52,28 @@ export async function GET(request: Request) {
         GROUP BY nickname
         ORDER BY total_cost DESC
       `,
-                    params
-                ),
-                query(`
+                        params
+                    ),
+                    query(`
         SELECT 
           MIN(use_time) as min_time,
           MAX(use_time) as max_time
         FROM user_usage_records
       `),
-                query(
-                    `
+                    query(
+                        `
         SELECT 
           COALESCE(SUM(input_tokens + output_tokens), 0) as total_tokens,
           COUNT(*) as total_calls
         FROM user_usage_records
         ${timeFilter}
       `,
-                    params
-                ),
-            ])
+                        params
+                    ),
+                ])
+            })
+        const [modelResult, userResult, timeRangeResult, statsResult] =
+            queryResults
 
         const formattedData = {
             models: modelResult.rows.map((row) => ({
@@ -87,9 +94,12 @@ export async function GET(request: Request) {
                 totalTokens: parseInt(statsResult.rows[0].total_tokens),
                 totalCalls: parseInt(statsResult.rows[0].total_calls),
             },
+            currencyCode,
         }
 
-        return NextResponse.json(formattedData)
+        return NextResponse.json(formattedData, {
+            headers: { 'X-Currency-Code': currencyCode },
+        })
     } catch (error) {
         console.error('Fail to fetch usage records:', error)
         if (error instanceof Error) {

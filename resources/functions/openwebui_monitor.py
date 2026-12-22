@@ -21,27 +21,27 @@ logger.setLevel(logging.INFO)
 TRANSLATIONS = {
     "en": {
         "request_failed": "Request failed: {error_msg}",
-        "insufficient_balance": "Insufficient balance: Current balance `{balance:.4f}`",
-        "cost": "Cost: ${cost:.4f}",
-        "balance": "Balance: ${balance:.4f}",
+        "insufficient_balance": "Insufficient balance: Current balance `{currency_symbol}{balance:.4f}`",
+        "cost": "Cost: {currency_symbol}{cost:.4f}",
+        "balance": "Balance: {currency_symbol}{balance:.4f}",
         "tokens": "Tokens: {input}+{output}",
         "time_spent": "Time: {time:.2f}s",
         "tokens_per_sec": "{tokens_per_sec:.2f} T/s",
     },
     "zh": {
         "request_failed": "请求失败: {error_msg}",
-        "insufficient_balance": "余额不足: 当前余额 `{balance:.4f}`",
-        "cost": "费用: ¥{cost:.4f}",
-        "balance": "余额: ¥{balance:.4f}",
+        "insufficient_balance": "余额不足: 当前余额 `{currency_symbol}{balance:.4f}`",
+        "cost": "费用: {currency_symbol}{cost:.4f}",
+        "balance": "余额: {currency_symbol}{balance:.4f}",
         "tokens": "Token: {input}+{output}",
         "time_spent": "耗时: {time:.2f}s",
         "tokens_per_sec": "{tokens_per_sec:.2f} T/s",
     },
     "es": {
         "request_failed": "Solicitud fallida: {error_msg}",
-        "insufficient_balance": "Saldo insuficiente: Saldo actual `{balance:.4f}`",
-        "cost": "Costo: ${cost:.4f}",
-        "balance": "Saldo: ${balance:.4f}",
+        "insufficient_balance": "Saldo insuficiente: Saldo actual `{currency_symbol}{balance:.4f}`",
+        "cost": "Costo: {currency_symbol}{cost:.4f}",
+        "balance": "Saldo: {currency_symbol}{balance:.4f}",
         "tokens": "Tokens: {input}+{output}",
         "time_spent": "Tiempo: {time:.2f}s",
         "tokens_per_sec": "{tokens_per_sec:.2f} T/s",
@@ -74,6 +74,7 @@ class Filter:
         self.name = "OpenWebUI Monitor"
         self.valves = self.Valves()
         self.outage_map: Dict[str, bool] = {}
+        self.currency_symbols: Dict[str, str] = {}
         self.start_time: Optional[float] = None
 
     def get_text(self, key: str, **kwargs) -> str:
@@ -120,16 +121,24 @@ class Filter:
                 headers={"Authorization": f"Bearer {self.valves.api_key}"},
                 json_data={"user": __user__, "body": body},
             )
+            currency_symbol = response_data.get("currencySymbol") or (
+                "¥" if self.valves.language == "zh" else "$"
+            )
+            self.currency_symbols[user_id] = currency_symbol
             self.outage_map[user_id] = response_data.get("balance", 0) <= 0
             if self.outage_map[user_id]:
                 logger.info(
                     self.get_text(
-                        "insufficient_balance", balance=response_data.get("balance", 0)
+                        "insufficient_balance",
+                        balance=response_data.get("balance", 0),
+                        currency_symbol=currency_symbol,
                     )
                 )
                 raise CustomException(
                     self.get_text(
-                        "insufficient_balance", balance=response_data.get("balance", 0)
+                        "insufficient_balance",
+                        balance=response_data.get("balance", 0),
+                        currency_symbol=currency_symbol,
                     )
                 )
             return body
@@ -166,6 +175,9 @@ class Filter:
                 headers={"Authorization": f"Bearer {self.valves.api_key}"},
                 json_data={"user": __user__, "body": body},
             )
+            currency_symbol = response_data.get("currencySymbol") or (
+                self.currency_symbols.get(user_id, "$")
+            )
 
             stats_list = []
             if self.valves.show_tokens:
@@ -178,11 +190,19 @@ class Filter:
                 )
             if self.valves.show_cost:
                 stats_list.append(
-                    self.get_text("cost", cost=response_data["totalCost"])
+                    self.get_text(
+                        "cost",
+                        cost=response_data["totalCost"],
+                        currency_symbol=currency_symbol,
+                    )
                 )
             if self.valves.show_balance:
                 stats_list.append(
-                    self.get_text("balance", balance=response_data["newBalance"])
+                    self.get_text(
+                        "balance",
+                        balance=response_data["newBalance"],
+                        currency_symbol=currency_symbol,
+                    )
                 )
             if self.start_time and self.valves.show_time_spent:
                 elapsed = time.time() - self.start_time

@@ -7,19 +7,39 @@ const ACCESS_TOKEN = process.env.ACCESS_TOKEN
 export async function middleware(request: NextRequest) {
     const { pathname } = request.nextUrl
 
+    if (/^\/api\/v1\/users\/[^/]+\/balance\/recharge$/.test(pathname)) {
+        if (!API_KEY) {
+            console.error('API_KEY is not set')
+            return NextResponse.json(
+                { error: 'Server configuration error' },
+                { status: 500 }
+            )
+        }
+
+        const authHeader = request.headers.get('authorization')
+        const providedKey = authHeader?.replace('Bearer ', '')
+        if (!providedKey || providedKey !== API_KEY) {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+        }
+
+        return NextResponse.next()
+    }
+
     if (
         pathname.startsWith('/api/v1/inlet') ||
         pathname.startsWith('/api/v1/outlet') ||
         pathname.startsWith('/api/v1/models') ||
         pathname.startsWith('/api/v1/panel') ||
         pathname.startsWith('/api/v1/config') ||
-        pathname.startsWith('/api/v1/users')
+        pathname.startsWith('/api/v1/users') ||
+        pathname.startsWith('/api/v1/currencies')
     ) {
         const token =
             pathname.startsWith('/api/v1/panel') ||
             pathname.startsWith('/api/v1/config') ||
             pathname.startsWith('/api/v1/users') ||
-            pathname.startsWith('/api/v1/models')
+            pathname.startsWith('/api/v1/models') ||
+            pathname.startsWith('/api/v1/currencies')
                 ? ACCESS_TOKEN
                 : API_KEY
 

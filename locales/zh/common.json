@@ -21,6 +21,33 @@
         "enterValue": "请输入"
     },
 
+    "currencies": {
+        "title": "货币设置",
+        "description": "汇率表示 1 USD 可兑换的数量。切换当前货币时，余额、模型价格和历史记录将一并换算。",
+        "current": "当前货币",
+        "code": "代码",
+        "name": "名称",
+        "symbol": "符号",
+        "usdRate": "每 1 USD 可兑换",
+        "status": "状态",
+        "active": "使用中",
+        "actions": "操作",
+        "activate": "设为当前",
+        "editTitle": "编辑 {{code}}",
+        "addTitle": "添加货币",
+        "codeRequired": "请输入货币代码",
+        "codeInvalid": "代码须为以字母开头的 3-10 位字母或数字",
+        "nameRequired": "请输入货币名称",
+        "symbolRequired": "请输入货币符号",
+        "rateRequired": "请输入兑换因子",
+        "loadError": "获取货币列表失败",
+        "saveError": "保存货币失败",
+        "activateError": "切换货币失败",
+        "changedReload": "当前货币已变更，数据已重新加载，请检查后重试。",
+        "updated": "货币已更新",
+        "created": "货币已创建",
+        "activated": "已切换为 {{code}}，余额、价格和历史记录已换算。"
+    },
     "auth": {
         "accessToken": "访问令牌",
         "accessTokenPlaceholder": "请输入访问令牌",
@@ -69,6 +96,9 @@
             "models": {
                 "title": "模型管理",
                 "description": "OpenWebUI 提供模型的价格管理"
+            },
+            "currencies": {
+                "title": "货币设置"
             },
             "users": {
                 "title": "用户管理",

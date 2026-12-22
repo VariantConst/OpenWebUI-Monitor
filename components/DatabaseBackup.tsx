@@ -103,6 +103,7 @@ export default function DatabaseBackup({
                 if (fileInputRef.current) {
                     fileInputRef.current.value = ''
                 }
+                window.setTimeout(() => window.location.reload(), 500)
             } else {
                 throw new Error(result.error || t('backup.import.error'))
             }

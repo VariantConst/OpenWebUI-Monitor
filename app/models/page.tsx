@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next'
 import { Progress } from 'antd'
 import { toast, Toaster } from 'sonner'
 import { EditableCell } from '@/components/editable-cell'
+import { useCurrency } from '@/components/CurrencyProvider'
 
 interface ModelResponse {
     id: string
@@ -258,6 +259,10 @@ const LoadingState = ({ t }: { t: (key: string) => string }) => (
 
 export default function ModelsPage() {
     const { t } = useTranslation('common')
+    const { currency, syncCurrency } = useCurrency()
+    const [dataCurrencyCode, setDataCurrencyCode] = useState<string | null>(
+        null
+    )
     const [models, setModels] = useState<Model[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
@@ -269,6 +274,7 @@ export default function ModelsPage() {
     const [apiKey, setApiKey] = useState<string | null>(null)
     const [isTestComplete, setIsTestComplete] = useState(false)
     const [syncing, setSyncing] = useState(false)
+    const [reloadKey, setReloadKey] = useState(0)
 
     useEffect(() => {
         const fetchModels = async () => {
@@ -283,6 +289,9 @@ export default function ModelsPage() {
                     throw new Error(t('error.model.failToFetchModels'))
                 }
                 const data = (await response.json()) as ModelResponse[]
+                const responseCurrency = response.headers.get('X-Currency-Code')
+                setDataCurrencyCode(responseCurrency)
+                syncCurrency(responseCurrency)
                 setModels(
                     data.map((model: ModelResponse) => ({
                         ...model,
@@ -303,7 +312,7 @@ export default function ModelsPage() {
         }
 
         fetchModels()
-    }, [])
+    }, [reloadKey])
 
     useEffect(() => {
         const fetchApiKey = async () => {
@@ -372,6 +381,7 @@ export default function ModelsPage() {
                     Authorization: `Bearer ${token}`,
                 },
                 body: JSON.stringify({
+                    currencyCode: dataCurrencyCode ?? undefined,
                     updates: [
                         {
                             id,
@@ -384,6 +394,11 @@ export default function ModelsPage() {
             })
 
             const data = await response.json()
+            if (response.status === 409) {
+                syncCurrency(data.activeCurrency)
+                setReloadKey((key) => key + 1)
+                throw new Error(t('currencies.changedReload'))
+            }
             if (!response.ok)
                 throw new Error(data.error || t('error.model.priceUpdateFail'))
 
@@ -892,37 +907,42 @@ export default function ModelsPage() {
             field !== 'per_msg_price' && record.per_msg_price >= 0
 
         return (
-            <EditableCell
-                value={currentValue}
-                isEditing={isEditing}
-                onEdit={() => setEditingCell({ id: record.id, field })}
-                onSubmit={async (value) => {
-                    try {
-                        await handlePriceUpdate(record.id, field, value)
-                        setEditingCell(null)
-                    } catch {}
-                }}
-                t={t}
-                disabled={isDisabled}
-                onCancel={() => setEditingCell(null)}
-                tooltipText={
-                    showTooltip && isDisabled
-                        ? t('models.table.priceOverriddenByPerMsg')
-                        : undefined
-                }
-                placeholder={t('models.table.enterPrice')}
-                validateValue={(value) => ({
-                    isValid:
-                        field === 'per_msg_price'
-                            ? isFinite(value)
-                            : isFinite(value) && value >= 0,
-                    errorMessage:
-                        field === 'per_msg_price'
-                            ? t('models.table.invalidNumber')
-                            : t('models.table.nonePositiveNumber'),
-                })}
-                isPerMsgPrice={field === 'per_msg_price'}
-            />
+            <div className="flex items-center gap-1">
+                {!(field === 'per_msg_price' && currentValue < 0) && (
+                    <span>{currency.symbol}</span>
+                )}
+                <EditableCell
+                    value={currentValue}
+                    isEditing={isEditing}
+                    onEdit={() => setEditingCell({ id: record.id, field })}
+                    onSubmit={async (value) => {
+                        try {
+                            await handlePriceUpdate(record.id, field, value)
+                            setEditingCell(null)
+                        } catch {}
+                    }}
+                    t={t}
+                    disabled={isDisabled}
+                    onCancel={() => setEditingCell(null)}
+                    tooltipText={
+                        showTooltip && isDisabled
+                            ? t('models.table.priceOverriddenByPerMsg')
+                            : undefined
+                    }
+                    placeholder={t('models.table.enterPrice')}
+                    validateValue={(value) => ({
+                        isValid:
+                            field === 'per_msg_price'
+                                ? isFinite(value)
+                                : isFinite(value) && value >= 0,
+                        errorMessage:
+                            field === 'per_msg_price'
+                                ? t('models.table.invalidNumber')
+                                : t('models.table.nonePositiveNumber'),
+                    })}
+                    isPerMsgPrice={field === 'per_msg_price'}
+                />
+            </div>
         )
     }
 

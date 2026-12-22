@@ -1,46 +1,12 @@
-import { query } from './client'
+import {
+    ensureTablesExist as ensureClientTablesExist,
+    query,
+} from './client'
 import { ensureUserTableExists } from './users'
-import { ModelPrice, updateModelPrice } from './client'
-
-async function ensureModelPricesTableExists() {
-    const defaultInputPrice = parseFloat(
-        process.env.DEFAULT_MODEL_INPUT_PRICE || '60'
-    )
-    const defaultOutputPrice = parseFloat(
-        process.env.DEFAULT_MODEL_OUTPUT_PRICE || '60'
-    )
-    const defaultPerMsgPrice = parseFloat(
-        process.env.DEFAULT_MODEL_PER_MSG_PRICE || '-1'
-    )
-
-    await query(
-        `CREATE TABLE IF NOT EXISTS model_prices (
-      id TEXT PRIMARY KEY,
-      model_name TEXT NOT NULL,
-      input_price DECIMAL(10, 6) DEFAULT CAST($1 AS DECIMAL(10, 6)),
-      output_price DECIMAL(10, 6) DEFAULT CAST($2 AS DECIMAL(10, 6)),
-      per_msg_price DECIMAL(10, 6) DEFAULT CAST($3 AS DECIMAL(10, 6)),
-      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-    );`,
-        [defaultInputPrice, defaultOutputPrice, defaultPerMsgPrice]
-    )
-
-    await query(
-        `DO $$ 
-    BEGIN 
-      BEGIN
-        ALTER TABLE model_prices ADD COLUMN per_msg_price DECIMAL(10, 6) DEFAULT CAST($1 AS DECIMAL(10, 6));
-        ALTER TABLE model_prices ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
-      EXCEPTION 
-        WHEN duplicate_column THEN NULL;
-      END;
-    END $$;`,
-        [defaultPerMsgPrice]
-    )
-}
+import { ModelPrice } from './client'
 
 export async function ensureTablesExist() {
-    await ensureModelPricesTableExists()
+    await ensureClientTablesExist()
     await ensureUserTableExists()
 }
 
@@ -55,7 +21,7 @@ export async function getOrCreateModelPrice(
 
         const result = await query(
             `INSERT INTO model_prices (id, model_name, per_msg_price, updated_at)
-       VALUES ($1, $2, CAST($3 AS DECIMAL(10, 6)), CURRENT_TIMESTAMP)
+       VALUES ($1, $2, CAST($3 AS NUMERIC(40, 6)), CURRENT_TIMESTAMP)
        ON CONFLICT (id) DO UPDATE 
        SET model_name = $2, updated_at = CURRENT_TIMESTAMP
        RETURNING *`,
