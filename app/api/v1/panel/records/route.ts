@@ -1,4 +1,4 @@
-import { query } from '@/lib/db/client'
+import { ensureTablesExist, withCurrencySnapshot } from '@/lib/db/client'
 import { NextResponse } from 'next/server'
 import { verifyApiToken } from '@/lib/auth'
 
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
         const endDate = searchParams.get('endDate')
 
         const conditions = []
-        const params = []
+        const params: unknown[] = []
         let paramIndex = 1
 
         if (users.length > 0) {
@@ -56,9 +56,6 @@ export async function GET(req: Request) {
       FROM user_usage_records 
       ${whereClause}
     `
-        const countResult = await query(countQuery, params)
-
-        const offset = (page - 1) * pageSize
         const dataQuery = `
       SELECT 
         user_id,
@@ -75,15 +72,24 @@ export async function GET(req: Request) {
       LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
     `
 
-        const dataParams = [...params, pageSize, offset]
-        const records = await query(dataQuery, dataParams)
+        await ensureTablesExist()
+        const { currencyCode, result: queryResults } =
+            await withCurrencySnapshot(async (client) => ({
+                countResult: await client.query(countQuery, params),
+                records: await client.query(dataQuery, [
+                    ...params,
+                    pageSize,
+                    (page - 1) * pageSize,
+                ]),
+            }))
+        const { countResult, records } = queryResults
 
         const total = parseInt(countResult.rows[0].count)
 
-        return NextResponse.json({
-            records: records.rows,
-            total,
-        })
+        return NextResponse.json(
+            { records: records.rows, total, currencyCode },
+            { headers: { 'X-Currency-Code': currencyCode } }
+        )
     } catch (error) {
         console.error('Fail to fetch usage records:', error)
         return NextResponse.json(

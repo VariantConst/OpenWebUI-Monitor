@@ -1,13 +1,15 @@
 import { NextResponse } from 'next/server'
-import { ensureTablesExist, pool } from '@/lib/db/client'
+import {
+    CurrencyMismatchError,
+    ensureTablesExist,
+    lockActiveCurrency,
+    withTransaction,
+} from '@/lib/db/client'
 
 export async function POST(
     request: Request,
     { params }: { params: { id: string } }
 ) {
-    let client: Awaited<ReturnType<typeof pool.connect>> | null = null
-    let transactionStarted = false
-
     try {
         let data: unknown
         try {
@@ -19,10 +21,22 @@ export async function POST(
             )
         }
 
-        const amount =
+        const body =
             data && typeof data === 'object' && !Array.isArray(data)
-                ? (data as Record<string, unknown>).amount
-                : undefined
+                ? (data as Record<string, unknown>)
+                : {}
+        const amount = body.amount
+        const currencyCode = body.currencyCode
+        if (
+            currencyCode !== undefined &&
+            (typeof currencyCode !== 'string' ||
+                !/^[A-Za-z][A-Za-z0-9]{2,9}$/.test(currencyCode.trim()))
+        ) {
+            return NextResponse.json(
+                { error: 'Invalid currency code' },
+                { status: 400 }
+            )
+        }
 
         if (
             typeof amount !== 'number' ||
@@ -40,67 +54,45 @@ export async function POST(
         }
 
         await ensureTablesExist()
-        client = await pool.connect()
-        await client.query('BEGIN')
-        transactionStarted = true
-
-        const currencyResult = await client.query(
-            `SELECT currencies.symbol
-             FROM currency_settings AS settings
-             JOIN currencies
-               ON currencies.code = settings.active_currency_code
-             WHERE settings.id = 1
-             FOR SHARE OF settings, currencies`
-        )
-        if (currencyResult.rows.length === 0) {
-            throw new Error('Active currency is not configured')
-        }
-
-        const result = await client.query(
-            `UPDATE users
-             SET balance = balance + CAST($1 AS NUMERIC(40, 6))
-             WHERE id = $2 AND NOT COALESCE(deleted, FALSE)
-             RETURNING id, balance`,
-            [amount, params.id]
-        )
+        const result = await withTransaction(async (client) => {
+            const currency = await lockActiveCurrency(client, currencyCode)
+            const updated = await client.query(
+                `UPDATE users
+                 SET balance = balance + CAST($1 AS NUMERIC(40, 6))
+                 WHERE id = $2 AND NOT COALESCE(deleted, FALSE)
+                 RETURNING id, balance`,
+                [amount, params.id]
+            )
+            return { currency, rows: updated.rows }
+        })
 
         if (result.rows.length === 0) {
-            await client.query('ROLLBACK')
-            transactionStarted = false
             return NextResponse.json(
                 { error: 'User does not exist' },
                 { status: 404 }
             )
         }
 
-        await client.query('COMMIT')
-        transactionStarted = false
-
         return NextResponse.json({
             success: true,
-            currencySymbol: currencyResult.rows[0].symbol,
+            currencyCode: result.currency.code,
+            currencySymbol: result.currency.symbol,
             user: {
                 ...result.rows[0],
                 balance: Number(result.rows[0].balance),
             },
         })
     } catch (error) {
-        if (client && transactionStarted) {
-            try {
-                await client.query('ROLLBACK')
-            } catch (rollbackError) {
-                console.error(
-                    'Balance recharge rollback failed:',
-                    rollbackError
-                )
-            }
+        if (error instanceof CurrencyMismatchError) {
+            return NextResponse.json(
+                { error: error.message, activeCurrency: error.active },
+                { status: 409 }
+            )
         }
         console.error('Failed to recharge user balance:', error)
         return NextResponse.json(
             { error: 'Failed to recharge user balance' },
             { status: 500 }
         )
-    } finally {
-        client?.release()
     }
 }

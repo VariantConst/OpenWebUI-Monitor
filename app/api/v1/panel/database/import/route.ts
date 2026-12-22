@@ -122,9 +122,13 @@ export async function POST(request: Request) {
             throw new Error('Currency settings are not initialized')
         }
 
-        await client.query('TRUNCATE TABLE user_usage_records CASCADE')
-        await client.query('TRUNCATE TABLE model_prices CASCADE')
-        await client.query('TRUNCATE TABLE users CASCADE')
+        // Lock in the same order the export reads (users, model_prices, user_usage_records) to avoid deadlocks.
+        await client.query(
+            'LOCK TABLE users, model_prices, user_usage_records, inlet_precharges IN ACCESS EXCLUSIVE MODE'
+        )
+        await client.query(
+            'TRUNCATE TABLE users, model_prices, user_usage_records, inlet_precharges CASCADE'
+        )
 
         for (const currency of currencies) {
             await client.query(
@@ -171,7 +175,7 @@ export async function POST(request: Request) {
             const price = value as Record<string, unknown>
             await client.query(
                 `INSERT INTO model_prices (
-                    id, model_name, base_model_id, input_price,
+                    id, name, base_model_id, input_price,
                     output_price, per_msg_price
                  ) VALUES ($1, $2, $3, $4, $5, $6)`,
                 [

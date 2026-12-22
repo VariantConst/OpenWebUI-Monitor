@@ -43,6 +43,7 @@
         "loadError": "No se pudieron cargar las monedas",
         "saveError": "No se pudo guardar la moneda",
         "activateError": "No se pudo activar la moneda",
+        "changedReload": "La moneda activa cambió. Los datos se recargaron; revíselos e inténtelo de nuevo.",
         "updated": "Moneda actualizada",
         "created": "Moneda creada",
         "activated": "Cambiada a {{code}}; saldos, precios e historial convertidos."

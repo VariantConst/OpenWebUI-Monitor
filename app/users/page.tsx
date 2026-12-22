@@ -163,7 +163,10 @@ const UserDetailsModal = ({
                                         {t('users.balance')}
                                     </div>
                                     <div className="p-3 bg-muted/50 rounded-lg text-sm">
-                                        {formatBalance(user.balance, currencySymbol)}
+                                        {formatBalance(
+                                            user.balance,
+                                            currencySymbol
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -301,7 +304,10 @@ const LoadingState = ({ t }: { t: TFunction }) => (
 
 export default function UsersPage() {
     const { t } = useTranslation('common')
-    const { currency } = useCurrency()
+    const { currency, syncCurrency } = useCurrency()
+    const [dataCurrencyCode, setDataCurrencyCode] = useState<string | null>(
+        null
+    )
     const [users, setUsers] = useState<User[]>([])
     const [blacklistUsers, setBlacklistUsers] = useState<User[]>([])
     const [loading, setLoading] = useState(false)
@@ -341,6 +347,8 @@ export default function UsersPage() {
             })
             const data = await res.json()
             if (!res.ok) throw new Error(data.error)
+            setDataCurrencyCode(data.currencyCode ?? null)
+            syncCurrency(data.currencyCode)
 
             if (isBlacklist) {
                 setBlacklistUsers(data.users)
@@ -402,11 +410,20 @@ export default function UsersPage() {
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({ balance: newBalance }),
+                body: JSON.stringify({
+                    balance: newBalance,
+                    currencyCode: dataCurrencyCode ?? undefined,
+                }),
             })
 
             const data = await res.json()
             console.log('Update balance response:', data)
+
+            if (res.status === 409) {
+                syncCurrency(data.activeCurrency)
+                fetchUsers(currentPage, false)
+                throw new Error(t('currencies.changedReload'))
+            }
 
             if (!res.ok) {
                 throw new Error(

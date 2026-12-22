@@ -43,6 +43,7 @@
         "loadError": "Failed to load currencies",
         "saveError": "Failed to save currency",
         "activateError": "Failed to activate currency",
+        "changedReload": "The active currency changed. The data was reloaded; please review and try again.",
         "updated": "Currency updated",
         "created": "Currency created",
         "activated": "Switched to {{code}}; balances, prices, and history were converted."

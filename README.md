@@ -56,10 +56,11 @@ sudo docker compose up -d
 | DEFAULT_MODEL_PER_MSG_PRICE | Default model price for each message, in USD                                                                                                | `-1`          |
 | INIT_BALANCE                | Initial user balance                                                                                                                        | `0`           |
 | COST_ON_INLET               | Pre-deduction amount on inlet. Can be a fixed number for all models (e.g. `0.1`), or model-specific format (e.g. `gpt-4:0.32,gpt-3.5:0.01`) | `0`           |
+| DEFAULT_PRICE_CURRENCY      | Currency of the default prices, `INIT_BALANCE`, and `COST_ON_INLET`; converted to the active currency when used                             | `CNY`         |
 
 ### Currencies and balance recharge
 
-Currency exchange factors are expressed as units per 1 USD. USD must always use a factor of `1`. Switching the active currency converts balances, model prices, and usage history together.
+Currency exchange factors are expressed as units per 1 USD. USD must always use a factor of `1`. Switching the active currency converts balances, model prices, and usage history together. Pending inlet pre-deductions are stored with their currency and converted when the outlet settles them.
 
 To recharge a user's balance, send a positive amount with up to 6 decimal places:
 
@@ -68,8 +69,10 @@ POST /api/v1/users/{id}/balance/recharge
 Authorization: Bearer <API_KEY>
 Content-Type: application/json
 
-{"amount": 10}
+{"amount": 10, "currencyCode": "USD"}
 ```
+
+`currencyCode` is optional. When provided, the request fails with `409 Conflict` if it differs from the active currency, so an amount is never applied in the wrong currency. Balance edits and model price updates accept the same field.
 
 ## Function Variable Configuration
 

@@ -6,6 +6,7 @@ import {
     useContext,
     useEffect,
     useMemo,
+    useRef,
     useState,
 } from 'react'
 
@@ -20,6 +21,8 @@ interface CurrencyContextValue {
     currency: Currency
     error: string | null
     refreshCurrency: () => Promise<void>
+    // Reloads currency metadata when a monetary response used a different currency.
+    syncCurrency: (currencyCode: string | null | undefined) => void
 }
 
 const defaultCurrency: Currency = {
@@ -75,10 +78,39 @@ export default function CurrencyProvider({
         }
     }, [])
 
+    const currencyCodeRef = useRef(currency.code)
+    const pendingSync = useRef<string | null>(null)
+
     const refreshCurrency = useCallback(async () => {
-        setCurrency(await loadCurrency())
+        const activeCurrency = await loadCurrency()
+        currencyCodeRef.current = activeCurrency.code
+        setCurrency(activeCurrency)
         setError(null)
     }, [loadCurrency])
+
+    const syncCurrency = useCallback(
+        (currencyCode: string | null | undefined) => {
+            if (
+                !currencyCode ||
+                currencyCode === currencyCodeRef.current ||
+                pendingSync.current === currencyCode
+            ) {
+                return
+            }
+            pendingSync.current = currencyCode
+            refreshCurrency()
+                .catch((syncError: unknown) => {
+                    console.error(
+                        'Failed to refresh currency settings:',
+                        syncError
+                    )
+                })
+                .finally(() => {
+                    pendingSync.current = null
+                })
+        },
+        [refreshCurrency]
+    )
 
     useEffect(() => {
         let cancelled = false
@@ -86,6 +118,7 @@ export default function CurrencyProvider({
             try {
                 const activeCurrency = await loadCurrency()
                 if (!cancelled) {
+                    currencyCodeRef.current = activeCurrency.code
                     setCurrency(activeCurrency)
                     setError(null)
                 }
@@ -108,8 +141,8 @@ export default function CurrencyProvider({
     }, [loadCurrency])
 
     const value = useMemo(
-        () => ({ currency, error, refreshCurrency }),
-        [currency, error, refreshCurrency]
+        () => ({ currency, error, refreshCurrency, syncCurrency }),
+        [currency, error, refreshCurrency, syncCurrency]
     )
 
     return (

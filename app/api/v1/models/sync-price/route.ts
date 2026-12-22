@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { pool } from '@/lib/db/client'
+import {
+    ensureTablesExist,
+    lockActiveCurrency,
+    withTransaction,
+} from '@/lib/db/client'
 import { verifyApiToken } from '@/lib/auth'
 
 export async function POST(request: NextRequest) {
@@ -19,8 +23,10 @@ export async function POST(request: NextRequest) {
             )
         }
 
-        const client = await pool.connect()
-        try {
+        await ensureTablesExist()
+        return await withTransaction(async (client) => {
+            await lockActiveCurrency(client)
+
             const derivedModelResult = await client.query(
                 `SELECT id, name, base_model_id FROM model_prices WHERE id = $1`,
                 [modelId]
@@ -101,9 +107,7 @@ export async function POST(request: NextRequest) {
                     updated_at: updatedModel.updated_at,
                 },
             })
-        } finally {
-            client.release()
-        }
+        })
     } catch (error) {
         console.error('Sync price failed:', error)
         return NextResponse.json(

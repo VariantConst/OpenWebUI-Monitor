@@ -43,6 +43,7 @@
         "loadError": "获取货币列表失败",
         "saveError": "保存货币失败",
         "activateError": "切换货币失败",
+        "changedReload": "当前货币已变更，数据已重新加载，请检查后重试。",
         "updated": "货币已更新",
         "created": "货币已创建",
         "activated": "已切换为 {{code}}，余额、价格和历史记录已换算。"

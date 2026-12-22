@@ -42,7 +42,7 @@ interface TableParams {
 
 export default function RecordsPage() {
     const { t } = useTranslation('common')
-    const { currency } = useCurrency()
+    const { currency, syncCurrency } = useCurrency()
     const [loading, setLoading] = useState(true)
     const [records, setRecords] = useState<UsageRecord[]>([])
     const [users, setUsers] = useState<string[]>([])
@@ -180,6 +180,7 @@ export default function RecordsPage() {
                 `/api/v1/panel/records?${searchParams.toString()}`
             )
             const data = await response.json()
+            syncCurrency(data.currencyCode)
 
             setRecords(data.records)
             setTableParams({

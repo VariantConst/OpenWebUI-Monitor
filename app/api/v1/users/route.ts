@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { query } from '@/lib/db/client'
+import { ensureTablesExist, withCurrencySnapshot } from '@/lib/db/client'
 import { ensureUserTableExists } from '@/lib/db/users'
 import { verifyApiToken } from '@/lib/auth'
 
@@ -10,6 +10,7 @@ export async function GET(req: NextRequest) {
     }
 
     try {
+        await ensureTablesExist()
         await ensureUserTableExists()
 
         const { searchParams } = new URL(req.url)
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
         const deleted = searchParams.get('deleted') === 'true'
 
         const conditions = [`deleted = ${deleted}`]
-        const params = []
+        const params: unknown[] = []
         let paramIndex = 1
 
         if (search) {
@@ -34,14 +35,14 @@ export async function GET(req: NextRequest) {
 
         const whereClause = `WHERE ${conditions.join(' AND ')}`
 
-        const countResult = await query(
-            `SELECT COUNT(*) FROM users ${whereClause}`,
-            params
-        )
-        const total = parseInt(countResult.rows[0].count)
-
-        const result = await query(
-            `SELECT id, email, name, role, balance, deleted, created_at 
+        const { currencyCode, result: queryResults } =
+            await withCurrencySnapshot(async (client) => {
+                const countResult = await client.query(
+                    `SELECT COUNT(*) FROM users ${whereClause}`,
+                    params
+                )
+                const result = await client.query(
+                    `SELECT id, email, name, role, balance, deleted, created_at 
        FROM users 
        ${whereClause} 
        ${
@@ -50,15 +51,23 @@ export async function GET(req: NextRequest) {
                : 'ORDER BY created_at DESC'
        }
        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
-            [...params, pageSize, (page - 1) * pageSize]
-        )
+                    [...params, pageSize, (page - 1) * pageSize]
+                )
+                return { countResult, result }
+            })
+        const { countResult, result } = queryResults
+        const total = parseInt(countResult.rows[0].count)
 
-        return NextResponse.json({
-            users: result.rows,
-            total,
-            page,
-            pageSize,
-        })
+        return NextResponse.json(
+            {
+                users: result.rows,
+                total,
+                page,
+                pageSize,
+                currencyCode,
+            },
+            { headers: { 'X-Currency-Code': currencyCode } }
+        )
     } catch (error) {
         console.error('Failed to fetch users:', error)
         return NextResponse.json(

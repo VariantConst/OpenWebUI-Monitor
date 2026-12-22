@@ -54,10 +54,11 @@ sudo docker compose up -d
 | DEFAULT_MODEL_PER_MSG_PRICE | 模型默认每条消息价格，设为负数将按 token 计费                                                                              | `-1`   |
 | INIT_BALANCE                | 用户初始余额                                                                                                               | `0`    |
 | COST_ON_INLET               | inlet 时的预扣费金额。可以是所有模型统一的固定数字（如 `0.1`），也可以是针对不同模型的配置（如 `gpt-4:0.32,gpt-3.5:0.01`） | `0`    |
+| DEFAULT_PRICE_CURRENCY      | `DEFAULT_MODEL_*_PRICE`、`INIT_BALANCE` 和 `COST_ON_INLET` 所使用的货币代码，使用时会换算为当前货币                        | `CNY`  |
 
 ### 货币和余额充值
 
-汇率表示 1 USD 可兑换的数量；USD 的汇率必须为 1。切换当前货币会同时换算余额、模型价格和使用历史。
+汇率表示 1 USD 可兑换的数量；USD 的汇率必须为 1。切换当前货币会同时换算余额、模型价格和使用历史。inlet 预扣费会记录其货币，并在 outlet 结算时换算。
 
 充值时发送正数金额，最多支持 6 位小数：
 
@@ -66,8 +67,10 @@ POST /api/v1/users/{id}/balance/recharge
 Authorization: Bearer <API_KEY>
 Content-Type: application/json
 
-{"amount": 10}
+{"amount": 10, "currencyCode": "USD"}
 ```
+
+`currencyCode` 为可选字段。如果它与当前货币不一致，请求会返回 `409 Conflict`，避免按错误的货币入账。余额修改和模型价格更新也支持该字段。
 
 ## 函数变量配置
 

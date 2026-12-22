@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server'
 import { encode } from 'gpt-tokenizer/model/gpt-4'
-import { Pool, PoolClient } from 'pg'
-import { createClient, type QueryResultRow } from '@vercel/postgres'
-import { getClient, ensureTablesExist } from '@/lib/db/client'
-import { getModelInletCost } from '@/lib/utils/inlet-cost'
-
-const isVercel = process.env.VERCEL === '1'
+import {
+    ensureTablesExist,
+    getDefaultModelPrices,
+    lockActiveCurrency,
+    withTransaction,
+} from '@/lib/db/client'
 
 interface Message {
     role: string
@@ -16,34 +16,13 @@ interface Message {
     }
 }
 
-type TransactionClient = ReturnType<typeof createClient> | PoolClient
-type CurrencyRow = QueryResultRow & { symbol: string }
 interface ModelPrice {
     input_price: string | number
     output_price: string | number
     per_msg_price: string | number
 }
-type ModelPriceRow = QueryResultRow & ModelPrice
-type BalanceRow = QueryResultRow & { balance: string | number }
-
-function queryTransaction<T extends QueryResultRow>(
-    client: TransactionClient,
-    text: string,
-    values: (string | number | boolean | null | undefined)[] = []
-) {
-    if (isVercel) {
-        return (client as ReturnType<typeof createClient>).query<T>({
-            text,
-            values,
-        })
-    }
-    return (client as PoolClient).query<T>(text, values)
-}
 
 export async function POST(req: Request) {
-    let pgClient: TransactionClient | null = null
-    let transactionStarted = false
-
     try {
         await ensureTablesExist()
         const data = await req.json()
@@ -51,157 +30,158 @@ export async function POST(req: Request) {
         const userId = data.user.id
         const userName = data.user.name || 'Unknown User'
 
-        const client = await getClient()
-        pgClient = isVercel
-            ? (client as ReturnType<typeof createClient>)
-            : await (client as Pool).connect()
+        const result = await withTransaction(async (client) => {
+            const currency = await lockActiveCurrency(client)
 
-        await queryTransaction(pgClient, 'BEGIN')
-        transactionStarted = true
-
-        const currencyResult = await queryTransaction<CurrencyRow>(
-            pgClient,
-            `SELECT active_currency.symbol
-             FROM currency_settings AS settings
-             JOIN currencies AS active_currency
-               ON active_currency.code = settings.active_currency_code
-             WHERE settings.id = 1
-             FOR SHARE OF settings, active_currency`
-        )
-        const currency = currencyResult.rows[0]
-        if (!currency) {
-            throw new Error('Active currency is not configured')
-        }
-
-        const modelPriceResult = await queryTransaction<ModelPriceRow>(
-            pgClient,
-            `SELECT input_price, output_price, per_msg_price
+            const modelPriceResult = await client.query(
+                `SELECT input_price, output_price, per_msg_price
              FROM model_prices
              WHERE id = $1`,
-            [modelId]
-        )
+                [modelId]
+            )
 
-        let modelPrice: ModelPrice
-        const modelPriceRow = modelPriceResult.rows[0]
-        if (modelPriceRow) {
-            modelPrice = modelPriceRow
-        } else {
-            const inputPrice = parseFloat(
-                process.env.DEFAULT_MODEL_INPUT_PRICE || '60'
-            )
-            const outputPrice = parseFloat(
-                process.env.DEFAULT_MODEL_OUTPUT_PRICE || '60'
-            )
+            let modelPrice: ModelPrice
+            const modelPriceRow = modelPriceResult.rows[0]
+            if (modelPriceRow) {
+                modelPrice = modelPriceRow
+            } else {
+                const defaults = getDefaultModelPrices(currency.defaultsFactor)
+                if (
+                    !Number.isFinite(defaults.input_price) ||
+                    defaults.input_price < 0 ||
+                    !Number.isFinite(defaults.output_price) ||
+                    defaults.output_price < 0
+                ) {
+                    throw new Error(
+                        `Fail to fetch price info of model ${modelId}`
+                    )
+                }
+                modelPrice = {
+                    input_price: defaults.input_price,
+                    output_price: defaults.output_price,
+                    per_msg_price: -1,
+                }
+            }
+
+            const lastMessage =
+                data.body.messages[data.body.messages.length - 1]
+
+            let inputTokens: number
+            let outputTokens: number
             if (
-                !Number.isFinite(inputPrice) ||
-                inputPrice < 0 ||
-                !Number.isFinite(outputPrice) ||
-                outputPrice < 0
+                lastMessage.usage?.prompt_tokens !== undefined &&
+                lastMessage.usage?.completion_tokens !== undefined
             ) {
-                throw new Error(`Fail to fetch price info of model ${modelId}`)
+                inputTokens = lastMessage.usage.prompt_tokens
+                outputTokens = lastMessage.usage.completion_tokens
+            } else {
+                outputTokens = encode(lastMessage.content).length
+                const totalTokens = data.body.messages.reduce(
+                    (sum: number, msg: Message) =>
+                        sum + encode(msg.content).length,
+                    0
+                )
+                inputTokens = totalTokens - outputTokens
             }
-            modelPrice = {
-                input_price: inputPrice,
-                output_price: outputPrice,
-                per_msg_price: -1,
+
+            let totalCost: number
+            if (outputTokens === 0) {
+                totalCost = 0
+                console.log('No charge for zero output tokens')
+            } else if (Number(modelPrice.per_msg_price) >= 0) {
+                totalCost = Number(modelPrice.per_msg_price)
+                console.log(
+                    `Using fixed pricing: ${totalCost} (${modelPrice.per_msg_price} per message)`
+                )
+            } else {
+                const inputCost =
+                    (inputTokens / 1_000_000) * Number(modelPrice.input_price)
+                const outputCost =
+                    (outputTokens / 1_000_000) * Number(modelPrice.output_price)
+                totalCost = inputCost + outputCost
             }
-        }
+            totalCost = Number(totalCost.toFixed(6))
 
-        const lastMessage = data.body.messages[data.body.messages.length - 1]
-
-        let inputTokens: number
-        let outputTokens: number
-        if (
-            lastMessage.usage?.prompt_tokens !== undefined &&
-            lastMessage.usage?.completion_tokens !== undefined
-        ) {
-            inputTokens = lastMessage.usage.prompt_tokens
-            outputTokens = lastMessage.usage.completion_tokens
-        } else {
-            outputTokens = encode(lastMessage.content).length
-            const totalTokens = data.body.messages.reduce(
-                (sum: number, msg: Message) => sum + encode(msg.content).length,
-                0
+            // Refund the matching inlet precharge in the currency it was charged in.
+            const prechargeResult = await client.query(
+                `DELETE FROM inlet_precharges
+             WHERE id = (
+                 SELECT id FROM inlet_precharges
+                 WHERE user_id = $1 AND model_id = $2
+                 ORDER BY id
+                 LIMIT 1
+                 FOR UPDATE SKIP LOCKED
+             )
+             RETURNING amount, currency_code`,
+                [userId, modelId ?? '']
             )
-            inputTokens = totalTokens - outputTokens
-        }
+            let inletCost = 0
+            const precharge = prechargeResult.rows[0]
+            if (precharge) {
+                const rateResult = await client.query(
+                    `SELECT usd_rate FROM currencies WHERE code = $1`,
+                    [precharge.currency_code]
+                )
+                const prechargeRate = Number(rateResult.rows[0]?.usd_rate)
+                if (!Number.isFinite(prechargeRate) || prechargeRate <= 0) {
+                    throw new Error(
+                        `Unknown precharge currency ${precharge.currency_code}`
+                    )
+                }
+                inletCost = Number(
+                    (
+                        (Number(precharge.amount) * currency.usdRate) /
+                        prechargeRate
+                    ).toFixed(6)
+                )
+            }
+            const actualCost = Number((totalCost - inletCost).toFixed(6))
 
-        let totalCost: number
-        if (outputTokens === 0) {
-            totalCost = 0
-            console.log('No charge for zero output tokens')
-        } else if (Number(modelPrice.per_msg_price) >= 0) {
-            totalCost = Number(modelPrice.per_msg_price)
-            console.log(
-                `Using fixed pricing: ${totalCost} (${modelPrice.per_msg_price} per message)`
-            )
-        } else {
-            const inputCost =
-                (inputTokens / 1_000_000) * Number(modelPrice.input_price)
-            const outputCost =
-                (outputTokens / 1_000_000) * Number(modelPrice.output_price)
-            totalCost = inputCost + outputCost
-        }
-        totalCost = Number(totalCost.toFixed(6))
-
-        const inletCost = getModelInletCost(modelId)
-        const actualCost = Number((totalCost - inletCost).toFixed(6))
-
-        const userResult = await queryTransaction<BalanceRow>(
-            pgClient,
-            `UPDATE users
+            const userResult = await client.query(
+                `UPDATE users
              SET balance = balance - CAST($1 AS NUMERIC(40, 6))
              WHERE id = $2 AND NOT COALESCE(deleted, FALSE)
              RETURNING balance`,
-            [actualCost, userId]
-        )
+                [actualCost, userId]
+            )
 
-        if (userResult.rows.length === 0) {
-            throw new Error('User does not exist')
-        }
+            if (userResult.rows.length === 0) {
+                throw new Error('User does not exist')
+            }
 
-        const newBalance = Number(userResult.rows[0].balance)
+            const newBalance = Number(userResult.rows[0].balance)
 
-        await queryTransaction(
-            pgClient,
-            `INSERT INTO user_usage_records (
+            await client.query(
+                `INSERT INTO user_usage_records (
                 user_id, nickname, model_name,
                 input_tokens, output_tokens, cost, balance_after
              ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-            [
-                userId,
-                userName,
-                modelId,
+                [
+                    userId,
+                    userName,
+                    modelId,
+                    inputTokens,
+                    outputTokens,
+                    totalCost,
+                    newBalance,
+                ]
+            )
+
+            return {
+                success: true,
                 inputTokens,
                 outputTokens,
                 totalCost,
                 newBalance,
-            ]
-        )
-
-        await queryTransaction(pgClient, 'COMMIT')
-        transactionStarted = false
-
-        const result = {
-            success: true,
-            inputTokens,
-            outputTokens,
-            totalCost,
-            newBalance,
-            currencySymbol: currency.symbol,
-            message: 'Request successful',
-        }
+                currencyCode: currency.code,
+                currencySymbol: currency.symbol,
+                message: 'Request successful',
+            }
+        })
         console.log(JSON.stringify(result))
 
         return NextResponse.json(result)
     } catch (error) {
-        if (pgClient && transactionStarted) {
-            try {
-                await queryTransaction(pgClient, 'ROLLBACK')
-            } catch (rollbackError) {
-                console.error('Outlet rollback error:', rollbackError)
-            }
-        }
         console.error('Outlet error:', error)
         return NextResponse.json(
             {
@@ -215,9 +195,5 @@ export async function POST(req: Request) {
             },
             { status: 500 }
         )
-    } finally {
-        if (!isVercel && pgClient && 'release' in pgClient) {
-            pgClient.release()
-        }
     }
 }
